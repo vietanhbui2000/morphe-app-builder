@@ -1,18 +1,18 @@
 ## Apps
 
-YouTube: v21.30.216 [`MorpheApp/morphe-patches`] [↓](https://github.com/vietanhbui2000/morphe-app-builder/releases/download/261111084424/YouTube_v21.30.216.apk)  
-YouTube-Music: v9.30.53 [`MorpheApp/morphe-patches`] (arm64-v8a) [↓](https://github.com/vietanhbui2000/morphe-app-builder/releases/download/261111084424/YouTube-Music_v9.30.53_arm64-v8a.apk); (armeabi-v7a) [↓](https://github.com/vietanhbui2000/morphe-app-builder/releases/download/261111084424/YouTube-Music_v9.30.53_armeabi-v7a.apk)  
-Twitch: v30.7.2 [`arandomhooman/hoomans-morphe-patches`] [↓](https://github.com/vietanhbui2000/morphe-app-builder/releases/download/261107084200/Twitch_v30.7.2.apk)  
-TikTok: v47.4.3 [`icysymmetra/tiktok-patches-for-morphe`] [↓](https://github.com/vietanhbui2000/morphe-app-builder/releases/download/261112094354/TikTok_v47.4.3.apk)  
-1.1.1.1: v6.38.11 [`rushiranpise/morphe-patches`] [↓](https://github.com/vietanhbui2000/morphe-app-builder/releases/download/261107084200/1.1.1.1_v6.38.11.apk)  
-Proton-VPN: v5.20.57.0 [`hoo-dles/morphe-patches`] [↓](https://github.com/vietanhbui2000/morphe-app-builder/releases/download/261107084200/Proton-VPN_v5.20.57.0.apk)  
-Projectivy-Launcher: v4.71 [`Entree3k/Morning-Entree-Patches`] [↓](https://github.com/vietanhbui2000/morphe-app-builder/releases/download/261107084200/Projectivy-Launcher_v4.71.apk)  
+YouTube: v21.30.216 [`MorpheApp/morphe-patches`] [↓](https://github.com/vietanhbui2000/morphe-app-builder/releases/download/261116083828/YouTube_v21.30.216.apk)  
+YouTube-Music: v9.30.53 [`MorpheApp/morphe-patches`] (arm64-v8a) [↓](https://github.com/vietanhbui2000/morphe-app-builder/releases/download/261116083828/YouTube-Music_v9.30.53_arm64-v8a.apk); (armeabi-v7a) [↓](https://github.com/vietanhbui2000/morphe-app-builder/releases/download/261116083828/YouTube-Music_v9.30.53_armeabi-v7a.apk)  
+Twitch: v30.7.2 [`arandomhooman/hoomans-morphe-patches`] [↓](https://github.com/vietanhbui2000/morphe-app-builder/releases/download/261116083828/Twitch_v30.7.2.apk)  
+TikTok: v47.4.3 [`icysymmetra/tiktok-patches-for-morphe`] [↓](https://github.com/vietanhbui2000/morphe-app-builder/releases/download/261116083828/TikTok_v47.4.3.apk)  
+1.1.1.1: v6.38.11 [`rushiranpise/morphe-patches`] [↓](https://github.com/vietanhbui2000/morphe-app-builder/releases/download/261116083828/1.1.1.1_v6.38.11.apk)  
+Proton-VPN: v5.20.57.0 [`hoo-dles/morphe-patches`] [↓](https://github.com/vietanhbui2000/morphe-app-builder/releases/download/261116083828/Proton-VPN_v5.20.57.0.apk)  
+Projectivy-Launcher: v4.71 [`Entree3k/Morning-Entree-Patches`] [↓](https://github.com/vietanhbui2000/morphe-app-builder/releases/download/261116083828/Projectivy-Launcher_v4.71.apk)  
 
 ℹ Install [MicroG ↗](https://github.com/MorpheApp/MicroG-RE/releases/latest) to enable Google account authentication and services for Morphe apps.
 
 ## Sources
 
-MorpheApp/morphe-cli: [v2.1.1](https://github.com/MorpheApp/morphe-cli/releases/tag/v2.1.1)  
+MorpheApp/morphe-cli: [v2.2.0](https://github.com/MorpheApp/morphe-cli/releases/tag/v2.2.0)  
 MorpheApp/morphe-patches: [v2.2.0](https://github.com/MorpheApp/morphe-patches/releases/tag/v2.2.0)  
 arandomhooman/hoomans-morphe-patches: [v1.53.0](https://github.com/arandomhooman/hoomans-morphe-patches/releases/tag/v1.53.0)  
 icysymmetra/tiktok-patches-for-morphe: [v0.10.0](https://github.com/icysymmetra/tiktok-patches-for-morphe/releases/tag/v0.10.0)  
