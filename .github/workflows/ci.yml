@@ -2,7 +2,7 @@ name: Check for Updates
 
 on:
   schedule:
-    - cron: "0 22 * * *" # Daily at 05:00 (UTC+7)
+    - cron: "0 22 * * 3" # Weekly on Thursday at 05:00 (UTC+7)
   push:
     branches:
       - main
