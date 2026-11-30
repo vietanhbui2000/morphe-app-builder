@@ -515,8 +515,7 @@ def patch_single_target(
 
     # 2. Patching
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    arch_suffix = "" if arch in ("all", "universal", "") else f"_{arch}"
-    final_apk_name = f"{name}_v{version}{arch_suffix}.apk"
+    final_apk_name = _format_apk_name(name, version, arch, patches_source)
     output_path = OUTPUT_DIR / final_apk_name
     temp_patched_path = TEMP_DIR / f"patched_{final_apk_name}"
 
@@ -618,6 +617,20 @@ def _format_version(raw_version: Optional[str]) -> str:
     if not raw_version:
         return "vauto"
     return raw_version if raw_version.startswith("v") else f"v{raw_version}"
+
+
+def _format_apk_name(name: str, version: str, arch: str, patches_source: str) -> str:
+    """Build the release APK file name: {app-name}_v{version}_{arch}_{patch-maker}.apk, where patch-maker is the GitHub owner of the patches repository. Universal builds omit the arch."""
+    patch_maker = patches_source.split("/", 1)[0]
+    arch_part = "" if arch == "universal" else f"_{arch}"
+    return f"{name}_{_format_version(version)}{arch_part}_{patch_maker}.apk"
+
+
+def _get_result_apk_name(result: BuildResult) -> str:
+    """Return the APK file name of a successful result. Dry runs produce no file, so their name is computed."""
+    if result.output_path:
+        return result.output_path.name
+    return _format_apk_name(result.name, result.version, result.arch, result.patches_source)
 
 
 def write_download_summary(
@@ -764,13 +777,12 @@ def write_patch_summary(
             icon = f"{Colors.GREEN}[✓]{Colors.RESET}"
             if is_multi:
                 parts = [
-                    f"({result.arch}) {result.output_path.name if result.output_path else f'{result.name}_{version}_{result.arch}.apk'}"
+                    f"({result.arch}) {_get_result_apk_name(result)}"
                     for result in app_results
                 ]
                 print(f"{icon} {name}: {version} [{recipe_str}] > {'; '.join(parts)}")
             else:
-                apk_name = first_result.output_path.name if first_result.output_path else f"{first_result.name}_{version}.apk"
-                print(f"{icon} {name}: {version} [{recipe_str}] > {apk_name}")
+                print(f"{icon} {name}: {version} [{recipe_str}] > {_get_result_apk_name(first_result)}")
         elif any_success:
             icon = f"{Colors.YELLOW}[▲]{Colors.RESET}"
             parts = []
@@ -819,17 +831,11 @@ def write_patch_summary(
         target_links = []
         is_multi = len(success_results) > 1
         for result in success_results:
-            res_version = _format_version(result.version)
             has_arch = is_multi or result.arch not in ("all", "universal", "")
             arch_prefix = f"({result.arch}) " if has_arch else ""
 
             if repo and release_tag:
-                apk_name = (
-                    result.output_path.name
-                    if result.output_path
-                    else f"{result.name}_{res_version}{'' if result.arch in ('all', 'universal', '') else f'_{result.arch}'}.apk"
-                )
-                dl_url = f"https://github.com/{repo}/releases/download/{release_tag}/{apk_name}"
+                dl_url = f"https://github.com/{repo}/releases/download/{release_tag}/{_get_result_apk_name(result)}"
                 target_links.append(f"{arch_prefix}[↓]({dl_url})")
             elif arch_prefix:
                 target_links.append(f"({result.arch})")

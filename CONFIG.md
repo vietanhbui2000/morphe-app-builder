@@ -51,7 +51,7 @@ default_patches_version = "latest"
 
 ## 3. App Settings (`[AppName]`)
 
-The section header (`[YouTube]`, `[YouTube-Music]`, etc.) directly defines the application's display name and output artifact base name (`output/{AppName}_v{version}.apk` or `output/{AppName}_v{version}_{arch}.apk`).
+The section header (`[YouTube]`, `[YouTube-Music]`, etc.) directly defines the application's display name and output artifact base name (`output/{AppName}_v{version}_{arch}_{patch-maker}.apk`, where `{patch-maker}` is the GitHub owner of `patches_source`; universal builds omit `_{arch}`, e.g. `YouTube_v21.18.168_MorpheApp.apk`).
 
 ### Core Properties
 
