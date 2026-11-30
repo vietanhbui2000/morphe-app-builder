@@ -67,10 +67,26 @@ id = "ch.protonvpn.android"
 version = "auto"
 arch = ["universal"]
 apkmirror_url = "https://www.apkmirror.com/apk/proton-technologies-ag/protonvpn-secure-and-free-vpn/"
-patches_source = "hoo-dles/morphe-patches"
+patches_source = "hxreborn/morphe-patches"
+
+[Adobe-Lightroom]
+enabled = true
+id = "com.adobe.lrmobile"
+version = "auto"
+arch = ["universal"]
+apkmirror_url = "https://www.apkmirror.com/apk/adobe/lightroom/"
+patches_source = "mich111discord/MightyMichs-Patches"
+
+[Adobe-Photoshop]
+enabled = true
+id = "com.adobe.photoshop.retail"
+version = "auto"
+arch = ["universal"]
+apkmirror_url = "https://www.apkmirror.com/apk/adobe/adobe-photoshop-beta/"
+patches_source = "mich111discord/MightyMichs-Patches"
 
 [Projectivy-Launcher]
-enabled = true
+enabled = false
 id = "com.spocky.projengmenu"
 version = "auto"
 arch = ["universal"]
