@@ -1,15 +1,15 @@
 ## Apps
 
-YouTube: v21.30.216 [`MorpheApp/morphe-patches`] [↓](https://github.com/vietanhbui2000/morphe-app-builder/releases/download/261203020622/YouTube_v21.30.216_MorpheApp.apk)  
-YouTube-Music: v9.30.53 [`MorpheApp/morphe-patches`] (arm64-v8a) [↓](https://github.com/vietanhbui2000/morphe-app-builder/releases/download/261203020622/YouTube-Music_v9.30.53_arm64-v8a_MorpheApp.apk); (armeabi-v7a) [↓](https://github.com/vietanhbui2000/morphe-app-builder/releases/download/261203020622/YouTube-Music_v9.30.53_armeabi-v7a_MorpheApp.apk)  
-Twitch: v30.7.2 [`arandomhooman/hoomans-morphe-patches`] [↓](https://github.com/vietanhbui2000/morphe-app-builder/releases/download/261203020622/Twitch_v30.7.2_arandomhooman.apk)  
-TikTok: v47.4.3 [`icysymmetra/tiktok-patches-for-morphe`] [↓](https://github.com/vietanhbui2000/morphe-app-builder/releases/download/261203020622/TikTok_v47.4.3_icysymmetra.apk)  
-1.1.1.1: v6.38.11 [`rushiranpise/morphe-patches`] [↓](https://github.com/vietanhbui2000/morphe-app-builder/releases/download/261203020622/1.1.1.1_v6.38.11_rushiranpise.apk)  
-Proton-VPN: v5.22.3.0 [`hxreborn/morphe-patches`] [↓](https://github.com/vietanhbui2000/morphe-app-builder/releases/download/261203020622/Proton-VPN_v5.22.3.0_hxreborn.apk)  
-Adobe-Lightroom: v9.1.1 [`mich111discord/MightyMichs-Patches`] [↓](https://github.com/vietanhbui2000/morphe-app-builder/releases/download/261203020622/Adobe-Lightroom_v9.1.1_mich111discord.apk)  
-Adobe-Photoshop: v1.7.0.2322 [`mich111discord/MightyMichs-Patches`] [↓](https://github.com/vietanhbui2000/morphe-app-builder/releases/download/261203020622/Adobe-Photoshop_v1.7.0.2322_mich111discord.apk)  
+YouTube: v21.30.216 [`MorpheApp/morphe-patches`] [↓](https://github.com/vietanhbui2000/morphe-app-builder/releases/download/261203022102/YouTube_v21.30.216_MorpheApp.apk)  
+YouTube-Music: v9.30.53 [`MorpheApp/morphe-patches`] (arm64-v8a) [↓](https://github.com/vietanhbui2000/morphe-app-builder/releases/download/261203022102/YouTube-Music_v9.30.53_arm64-v8a_MorpheApp.apk); (armeabi-v7a) [↓](https://github.com/vietanhbui2000/morphe-app-builder/releases/download/261203022102/YouTube-Music_v9.30.53_armeabi-v7a_MorpheApp.apk)  
+Twitch: v30.7.2 [`arandomhooman/hoomans-morphe-patches`] [↓](https://github.com/vietanhbui2000/morphe-app-builder/releases/download/261203022102/Twitch_v30.7.2_arandomhooman.apk)  
+TikTok: v47.4.3 [`icysymmetra/tiktok-patches-for-morphe`] [↓](https://github.com/vietanhbui2000/morphe-app-builder/releases/download/261203022102/TikTok_v47.4.3_icysymmetra.apk)  
+1.1.1.1: v6.38.11 [`rushiranpise/morphe-patches`] [↓](https://github.com/vietanhbui2000/morphe-app-builder/releases/download/261203022102/1.1.1.1_v6.38.11_rushiranpise.apk)  
+Proton-VPN: v5.22.3.0 [`hxreborn/morphe-patches`] [↓](https://github.com/vietanhbui2000/morphe-app-builder/releases/download/261203022102/Proton-VPN_v5.22.3.0_hxreborn.apk)  
+Adobe-Lightroom: v9.1.1 [`mich111discord/MightyMichs-Patches`] [↓](https://github.com/vietanhbui2000/morphe-app-builder/releases/download/261203022102/Adobe-Lightroom_v9.1.1_mich111discord.apk)  
+Adobe-Photoshop: v1.7.0.2322 [`mich111discord/MightyMichs-Patches`] [↓](https://github.com/vietanhbui2000/morphe-app-builder/releases/download/261203022102/Adobe-Photoshop_v1.7.0.2322_mich111discord.apk)  
 Projectivy-Launcher: v4.71 [`Entree3k/Morning-Entree-Patches`] [↓](https://github.com/vietanhbui2000/morphe-app-builder/releases/download/261127105826/Projectivy-Launcher_v4.71.apk)  
-Meitu: v12.23.3 [`stivencop-lab/PatchLab`] [↓](https://github.com/vietanhbui2000/morphe-app-builder/releases/download/261203020622/Meitu_v12.23.3_stivencop-lab.apk)  
+Meitu: v12.23.3 [`stivencop-lab/PatchLab`] [↓](https://github.com/vietanhbui2000/morphe-app-builder/releases/download/261203022102/Meitu_v12.23.3_stivencop-lab.apk)  
 
 ℹ Install [MicroG ↗](https://github.com/MorpheApp/MicroG-RE/releases/latest) to enable Google account authentication and services for Morphe apps.
 
