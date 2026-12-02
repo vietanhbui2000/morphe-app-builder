@@ -93,3 +93,12 @@ arch = ["universal"]
 apkmirror_url = "https://www.apkmirror.com/apk/spocky/projectivy-launcher-android-tv/"
 apkpure_url = "https://apkpure.com/projectivy-launcher/com.spocky.projengmenu"
 patches_source = "Entree3k/Morning-Entree-Patches"
+
+[Meitu]
+enabled = true
+id = "com.mt.mtxx.mtxx"
+version = "auto"
+arch = ["universal"]
+apkmirror_url = "https://www.apkmirror.com/apk/meitu/meitu-beauty-camera-selfie-drawing-photo-editor/"
+apkpure_url = "https://apkpure.com/meitu/com.mt.mtxx.mtxx"
+patches_source = "stivencop-lab/PatchLab"
