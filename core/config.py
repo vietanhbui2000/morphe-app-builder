@@ -27,16 +27,14 @@ def _parse_patches_list(raw: Any) -> list[str]:
     return []
 
 def _normalize_arch(raw: Any) -> list[str]:
-    """Normalize arch option to a list of target architectures."""
-    if isinstance(raw, list):
-        archs = [str(a).strip() for a in raw if str(a).strip()]
-        if "all" in archs:
-            return ["all"]
-        return archs or ["universal"]
-    if isinstance(raw, str) and raw.strip():
-        s = raw.strip()
-        return ["all"] if s == "all" else [s]
-    return ["universal"]
+    """Normalize arch option to a list of target architectures. 'all' and 'auto' are modes and replace any other entries."""
+    if isinstance(raw, str):
+        raw = [raw]
+    archs = [str(a).strip() for a in raw if str(a).strip()] if isinstance(raw, list) else []
+    for mode in ("all", "auto"):
+        if mode in archs:
+            return [mode]
+    return archs or ["auto"]
 
 def load_config(config_path: Path) -> Tuple[GeneralConfig, list[AppConfig]]:
     if not config_path.is_file():
@@ -73,7 +71,7 @@ def load_config(config_path: Path) -> Tuple[GeneralConfig, list[AppConfig]]:
         enabled = section_data.get("enabled", True)
         app_id = section_data.get("id", "")
         version = section_data.get("version", "auto")
-        arch = _normalize_arch(section_data.get("arch", "universal"))
+        arch = _normalize_arch(section_data.get("arch", "auto"))
         dpi = section_data.get("dpi", "")
 
         # URLs & Sources

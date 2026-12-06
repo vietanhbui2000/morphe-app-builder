@@ -25,7 +25,7 @@ class AppConfig:
     id: str
     enabled: bool = True
     version: str = "auto"
-    arch: list[str] = field(default_factory=lambda: ["universal"])
+    arch: list[str] = field(default_factory=lambda: ["auto"])
     dpi: str = ""
     apkmirror_url: Optional[str] = None
     apkpure_url: Optional[str] = None

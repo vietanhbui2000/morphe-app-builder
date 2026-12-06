@@ -51,7 +51,7 @@ default_patches_version = "latest"
 
 ## 3. App Settings (`[AppName]`)
 
-The section header (`[YouTube]`, `[YouTube-Music]`, etc.) directly defines the application's display name and output artifact base name (`output/{AppName}_v{version}_{arch}_{patch-maker}.apk`, where `{patch-maker}` is the GitHub owner of `patches_source`; universal builds omit `_{arch}`, e.g. `YouTube_v21.18.168_MorpheApp.apk`).
+The section header (`[YouTube]`, `[YouTube-Music]`, etc.) directly defines the application's display name and output artifact base name (`output/{AppName}_v{version}_{arch}_{patch-maker}.apk`, where `{patch-maker}` is the GitHub owner of `patches_source`; universal builds omit `_{arch}` and combined archs are joined with `-`, e.g. `YouTube_v21.18.168_MorpheApp.apk`).
 
 ### Core Properties
 
@@ -60,8 +60,10 @@ The section header (`[YouTube]`, `[YouTube-Music]`, etc.) directly defines the a
 | `enabled` | `boolean` | `true` | Set to `false` to temporarily skip building this app. |
 | `id` | `string` | **Required** | The Android application package identifier (e.g. `com.google.android.youtube`). Used by Morphe CLI to query compatible versions and filter patches. |
 | `version` | `string` | `"auto"` | Target version strategy:<br>• `"auto"`: Selects the app version from the patch bundle that supports all patches.<br>• `"latest"`: Always selects the newest version of the app from the patch bundle, even if it does not support all patches.<br>• `"beta"`: Selects the newest beta/pre-release compatible version from the patch bundle.<br>• `"X.Y.Z"`: Pins an exact version (e.g. `"21.18.168"`). |
-| `arch` | `list[string]` | `["universal"]` | Target architectures to build. Supported values:<br>• `["universal"]`: Downloads and builds a single universal APK.<br>• `["all"]`: Discovers, downloads, and builds all available architecture packages published for that version.<br>• `["arm64-v8a", "armeabi-v7a"]`: Downloads and builds APKs for specified architectures.<br>• `["x86_64"]`, `["x86"]`. |
+| `arch` | `string` or `list[string]` | `"auto"` | Target architectures to build. Supported values:<br>• `"auto"`: Builds one APK from the best package published for that version: universal if available, otherwise the package that covers the most architectures (`arm64-v8a + armeabi-v7a` beats `arm64-v8a` alone). When two packages cover the same number, the one with more common architectures wins, in this order: `arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`. Sources without an architecture list (APKPure, Internet Archive, direct) fall back to universal.<br>• `"all"`: Discovers, downloads, and builds all available architecture packages published for that version.<br>• `["universal"]`, `["arm64-v8a", "armeabi-v7a"]`, `["arm64-v8a", "x86_64"]`: Downloads and builds one APK per listed architecture. |
 | `dpi` | `string` | `""` | Optional DPI selector for APKMirror (e.g. `"nodpi"`, `"anydpi"`, `"120-640dpi"`). |
+
+On APKMirror, variants for Android 12L (listed as `Android 12L+`) are only used when no other variant matches the architecture.
 
 ### Download Sources (Fallback Chain)
 
@@ -133,7 +135,7 @@ default_patches_version = "latest"
 enabled = true
 id = "com.google.android.youtube"
 version = "auto"
-arch = ["universal"]
+arch = "auto"
 apkmirror_url = "https://www.apkmirror.com/apk/google-inc/youtube/"
 apkpure_url = "https://apkpure.com/youtube-app/com.google.android.youtube"
 ia_url = "https://archive.org/download/jhc-apks/apks/com.google.android.youtube"

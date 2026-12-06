@@ -42,6 +42,21 @@ MANIFEST_PATH = DOWNLOADS_DIR / "targets_manifest.json"
 RELEASE_MD_PATH = ROOT_DIR / "RELEASE.md"
 LATEST_MD_PATH = ROOT_DIR / "LATEST.md"
 
+# ABIs from most to least common on devices, used to break ties when arch = "auto" ranks packages
+ABI_POPULARITY = ("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+
+
+def _auto_arch_rank(label: str) -> Tuple[int, int, Tuple[int, ...]]:
+    """
+    Sort key for arch = "auto": universal first, then packages covering more ABIs, then the more popular ABIs.
+    e.g. universal > arm64-v8a+armeabi-v7a+x86_64 > arm64-v8a+armeabi-v7a > x86+x86_64 > arm64-v8a > armeabi-v7a > x86
+    """
+    if label == "universal":
+        return (0, 0, ())
+    abis = label.split("+")
+    popularity = sorted(ABI_POPULARITY.index(a) if a in ABI_POPULARITY else len(ABI_POPULARITY) for a in abis)
+    return (1, -len(abis), tuple(popularity))
+
 
 def clean_workspace():
     """Remove temporary and build output files."""
@@ -282,9 +297,10 @@ def download_app_targets(
 ) -> Tuple[List[Dict[str, Any]], List[BuildResult]]:
     """
     Download phase for an app given its pre-resolved version and configured architectures.
-    Looks for compatible packages matching app.arch (universal, specific archs, or all).
-    If a fat package is downloaded when specific archs are configured, it will be reused
-    for extracting only what was asked.
+    app.arch is one of:
+    - ["auto"]: the best package the source catalog lists (see _auto_arch_rank), or universal without a catalog.
+    - ["all"]: every architecture package the source catalog lists.
+    - specific archs (e.g. ["universal"] or ["arm64-v8a", "armeabi-v7a"]): exactly those.
     Returns (list_of_targets, list_of_failures).
     """
     targets: List[Dict[str, Any]] = []
@@ -304,40 +320,42 @@ def download_app_targets(
         "patches_path": str(patches_path),
     }
 
+    def _fail(arch: str, message: str) -> None:
+        failures.append(BuildResult(
+            name=app.name, id=app.id, version=resolved_version, arch=arch,
+            success=False, error_message=message,
+            cli_source=app.cli_source, cli_tag=cli_tag,
+            patches_source=app.patches_source, patches_tag=patches_tag
+        ))
+
     if dry_run:
-        if app.arch == ["all"]:
-            for arch in ("universal", "arm64-v8a", "armeabi-v7a"):
-                log_info(f"[DRY-RUN] Would download {app.name} v{resolved_version} ({arch})", indent=1)
-                targets.append({
-                    **target_info_base,
-                    "arch": arch,
-                    "stock_apk_path": str(APKS_DIR / f"{app.id}_{resolved_version}_{arch}.apk")
-                })
-        else:
-            for arch in app.arch:
-                log_info(f"[DRY-RUN] Would download {app.name} v{resolved_version} ({arch})", indent=1)
-                targets.append({
-                    **target_info_base,
-                    "arch": arch,
-                    "stock_apk_path": str(APKS_DIR / f"{app.id}_{resolved_version}_{arch}.apk")
-                })
+        # No catalog lookup in dry runs: 'auto' and 'all' are shown as a single universal target
+        dry_archs = ["universal"] if app.arch in (["auto"], ["all"]) else app.arch
+        for arch in dry_archs:
+            log_info(f"[DRY-RUN] Would download {app.name} v{resolved_version} ({arch})", indent=1)
+            targets.append({
+                **target_info_base,
+                "arch": arch,
+                "stock_apk_path": str(APKS_DIR / f"{app.id}_{resolved_version}_{arch}.apk")
+            })
         return targets, failures
 
     sources = get_download_sources_for_app(app)
     if not sources:
         for arch in app.arch:
-            failures.append(BuildResult(
-                name=app.name, id=app.id, version=resolved_version, arch=arch,
-                success=False, error_message="No download sources configured in config.toml",
-                cli_source=app.cli_source, cli_tag=cli_tag,
-                patches_source=app.patches_source, patches_tag=patches_tag
-            ))
+            _fail(arch, "No download sources configured in config.toml")
         return targets, failures
 
     APKS_DIR.mkdir(parents=True, exist_ok=True)
 
-    # Track already downloaded packages for this app: {path: [abis]}
-    downloaded_packages: Dict[Path, List[str]] = {}
+    def _discover_architectures() -> List[str]:
+        """Return the architecture packages published for this version by the first source that lists them."""
+        for provider_name, downloader, src_url in sources:
+            archs = downloader.get_available_architectures(src_url, resolved_version)
+            if archs:
+                log_info(f"Discovered available architecture packages via {provider_name}: {', '.join(archs)}", indent=1)
+                return archs
+        return []
 
     def _fetch_package(query_arch: str) -> Optional[Path]:
         stock_apk_base = APKS_DIR / f"{app.id}_{resolved_version}_{query_arch}"
@@ -361,59 +379,31 @@ def download_app_targets(
                 log_warn(f"Provider {provider_name} failed: {e}", indent=1)
         return None
 
-    if app.arch == ["all"]:
-        # 1. Discover all available architecture packages for this app version from sources
-        available_archs: List[str] = []
-        for provider_name, downloader, src_url in sources:
-            archs = downloader.get_available_architectures(src_url, resolved_version)
-            if archs:
-                available_archs = archs
-                log_info(f"Discovered available architecture packages via {provider_name}: {', '.join(archs)}", indent=1)
-                break
-
-        # If source does not expose an architecture catalog or no archs detected: FAIL
-        if not available_archs:
-            failures.append(BuildResult(
-                name=app.name, id=app.id, version=resolved_version, arch="all",
-                success=False, error_message="Could not discover available architecture packages from sources",
-                cli_source=app.cli_source, cli_tag=cli_tag,
-                patches_source=app.patches_source, patches_tag=patches_tag
-            ))
+    archs_to_build: List[str]
+    if app.arch == ["auto"]:
+        available_archs = _discover_architectures()
+        if available_archs:
+            chosen = min(available_archs, key=_auto_arch_rank)
+            log_info(f"Auto-selected architecture: {chosen}", indent=1)
+        else:
+            # Sources without an architecture catalog (APKPure, Internet Archive, direct) serve one package per version
+            chosen = "universal"
+            log_info("No architecture catalog found; falling back to universal", indent=1)
+        archs_to_build = [chosen]
+    elif app.arch == ["all"]:
+        archs_to_build = _discover_architectures()
+        if not archs_to_build:
+            _fail("all", "Could not discover available architecture packages from sources")
             return targets, failures
+    else:
+        # Specific configured architectures (e.g. ["universal"] or ["arm64-v8a", "armeabi-v7a"])
+        archs_to_build = app.arch
 
-        # 2. Download and register a target for EVERY available architecture package
-        for arch in available_archs:
-            safe_arch = arch.replace(" ", "")
-            log_stage(f"Downloading {app.name} ({safe_arch})")
-            downloaded = _fetch_package(safe_arch)
-            if not downloaded:
-                failures.append(BuildResult(
-                    name=app.name, id=app.id, version=resolved_version, arch=safe_arch,
-                    success=False, error_message=f"Failed to download package for {safe_arch}",
-                    cli_source=app.cli_source, cli_tag=cli_tag,
-                    patches_source=app.patches_source, patches_tag=patches_tag
-                ))
-                continue
-
-            targets.append({
-                **target_info_base,
-                "arch": safe_arch,
-                "stock_apk_path": str(downloaded)
-            })
-
-        return targets, failures
-
-    # Specific configured architectures (e.g. ["universal"] or ["arm64-v8a", "armeabi-v7a"])
-    for arch in app.arch:
+    for arch in archs_to_build:
         log_stage(f"Downloading {app.name} ({arch})")
         downloaded = _fetch_package(arch)
         if not downloaded:
-            failures.append(BuildResult(
-                name=app.name, id=app.id, version=resolved_version, arch=arch,
-                success=False, error_message=f"Architecture '{arch}' not found on download providers",
-                cli_source=app.cli_source, cli_tag=cli_tag,
-                patches_source=app.patches_source, patches_tag=patches_tag
-            ))
+            _fail(arch, f"Architecture '{arch}' not found on download providers")
             continue
 
         targets.append({
@@ -622,8 +612,9 @@ def _get_patch_maker(patches_source: str) -> str:
 
 
 def _format_apk_name(name: str, version: str, arch: str, patches_source: str) -> str:
-    """Build the release APK file name: {app-name}_v{version}_{arch}_{patch-maker}.apk, where patch-maker is the GitHub owner of the patches repository. Universal builds omit the arch."""
-    arch_part = "" if arch == "universal" else f"_{arch}"
+    """Build the release APK file name: {app-name}_v{version}_{arch}_{patch-maker}.apk, where patch-maker is the GitHub owner of the patches repository. Universal builds omit the arch.
+    Combined archs such as 'arm64-v8a+armeabi-v7a' use '-' instead of '+', since GitHub renames release assets with '+' and the download links would break."""
+    arch_part = "" if arch == "universal" else f"_{arch.replace('+', '-')}"
     return f"{name}_{_format_version(version)}{arch_part}_{_get_patch_maker(patches_source)}.apk"
 
 

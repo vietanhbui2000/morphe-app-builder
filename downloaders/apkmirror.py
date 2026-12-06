@@ -20,6 +20,33 @@ from downloaders.base import BaseDownloader
 
 BASE_URL = "https://www.apkmirror.com"
 
+# Canonical ABI order for combined labels, so "x86 + arm64-v8a" and "arm64-v8a + x86" both become "arm64-v8a+x86"
+ABI_ORDER = ("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+ABI_ALIASES = {"arm64_v8a": "arm64-v8a", "armeabi_v7a": "armeabi-v7a", "arm-v7a": "armeabi-v7a"}
+_ABI = r"(?:arm64[-_]v8a|armeabi[-_]v7a|arm-v7a|x86_64|x86)"
+ARCH_CELL_RE = re.compile(rf"\b(universal|noarch|{_ABI}(?:\s*\+\s*{_ABI})*)\b")
+# APKMirror lists variants for Android 12L (large-screen release) as e.g. "Android 12L+"
+L_RELEASE_RE = re.compile(r"android\s*\d+(?:\.\d+)?l\+")
+
+
+def parse_arch_label(text: str) -> Optional[str]:
+    """
+    Read the architecture of an APKMirror variant row (or a configured arch) as a canonical label:
+    'universal', a single ABI such as 'arm64-v8a', or a combination such as 'arm64-v8a+armeabi-v7a'.
+    A combination of all four ABIs is the same as universal.
+    """
+    m = ARCH_CELL_RE.search(text.lower())
+    if not m:
+        return None
+    token = m.group(1)
+    if token in ("universal", "noarch"):
+        return "universal"
+    abis = {ABI_ALIASES.get(a.strip(), a.strip()) for a in token.split("+")}
+    if abis.issuperset(ABI_ORDER):
+        return "universal"
+    return "+".join(a for a in ABI_ORDER if a in abis)
+
+
 class APKMirrorDownloader(BaseDownloader):
     @property
     def name(self) -> str:
@@ -173,9 +200,9 @@ class APKMirrorDownloader(BaseDownloader):
         if not html:
             return []
 
-        arch_set = []
+        arch_set: list[str] = []
 
-        def _add_arch(a: str):
+        def _add_arch(a: Optional[str]):
             if a and a not in arch_set:
                 arch_set.append(a)
 
@@ -187,39 +214,20 @@ class APKMirrorDownloader(BaseDownloader):
                 if not badge or not link:
                     continue
                 cells = [c.get_text(strip=True) for c in row.select("div.table-cell")]
-                row_text = " ".join(cells).lower()
-
-                if any(x in row_text for x in ("arm64-v8a + armeabi-v7a", "arm64-v8a + arm-v7a", "arm64_v8a + armeabi_v7a")):
-                    _add_arch("arm64-v8a+armeabi-v7a")
-                elif "arm64-v8a" in row_text or "arm64" in row_text:
-                    _add_arch("arm64-v8a")
-                elif "armeabi-v7a" in row_text or "arm-v7a" in row_text:
-                    _add_arch("armeabi-v7a")
-                elif "universal" in row_text or "noarch" in row_text:
-                    _add_arch("universal")
-                elif "x86_64" in row_text:
-                    _add_arch("x86_64")
-                elif "x86" in row_text:
-                    _add_arch("x86")
+                _add_arch(parse_arch_label(" ".join(cells)))
         else:
             rows = html.split('<div class="table-row')
             for r in rows[1:]:
-                r_lower = r.lower()
-                if any(x in r_lower for x in ("arm64-v8a + armeabi-v7a", "arm64-v8a + arm-v7a")):
-                    _add_arch("arm64-v8a+armeabi-v7a")
-                elif "arm64-v8a" in r_lower or "arm64" in r_lower:
-                    _add_arch("arm64-v8a")
-                elif "armeabi-v7a" in r_lower or "arm-v7a" in r_lower:
-                    _add_arch("armeabi-v7a")
-                elif "universal" in r_lower or "noarch" in r_lower:
-                    _add_arch("universal")
-                elif "x86_64" in r_lower:
-                    _add_arch("x86_64")
-                elif "x86" in r_lower:
-                    _add_arch("x86")
+                _add_arch(parse_arch_label(r))
 
-        order = ["universal", "arm64-v8a", "armeabi-v7a", "arm64-v8a+armeabi-v7a", "x86_64", "x86"]
-        return sorted(arch_set, key=lambda x: order.index(x) if x in order else 99)
+        # Universal first, then by ABI order of the first ABI, then fewer ABIs first
+        def _sort_key(label: str) -> Tuple[int, int, int]:
+            if label == "universal":
+                return (0, 0, 0)
+            abis = label.split("+")
+            return (1, ABI_ORDER.index(abis[0]), len(abis))
+
+        return sorted(arch_set, key=_sort_key)
 
     def download(
         self,
@@ -290,38 +298,30 @@ class APKMirrorDownloader(BaseDownloader):
             log_warn("[APKMirror] No variants found on version page", indent=2)
             return None
 
-        target_arch = (arch or "universal").lower()
+        target_arch = parse_arch_label((arch or "universal").replace("+", " + ")) or arch.lower()
+        target_abis = set(target_arch.split("+"))
         target_dpi = (dpi or "nodpi").lower()
 
-        def score_variant(v: Dict[str, str]) -> Tuple[int, int, int]:
+        def score_variant(v: Dict[str, str]) -> Tuple[int, int, int, int]:
             v_text = v["text"]
             v_type = v["type"]
+            v_arch = parse_arch_label(v_text)
 
-            # 1. Arch score (0 = exact/universal match, 1 = bundle match, 99 = no match)
+            # 1. Arch score (0 = exact match, 1 = package that also holds the target ABIs, 2 = bundle fallback, 99 = no match)
             arch_score = 99
-            if target_arch in ("universal", ""):
-                if any(x in v_text for x in ("universal", "noarch", "arm64-v8a + armeabi-v7a", "arm64-v8a + arm-v7a")):
-                    arch_score = 0
-                elif v_type == "BUNDLE":
-                    arch_score = 1
-            elif target_arch == "all":
+            if v_arch == target_arch:
                 arch_score = 0
-            elif target_arch in ("arm64-v8a+armeabi-v7a", "arm64-v8a + armeabi-v7a"):
-                if any(x in v_text for x in ("arm64-v8a + armeabi-v7a", "arm64-v8a + arm-v7a", "arm64_v8a + armeabi_v7a")):
-                    arch_score = 0
-                elif v_type == "BUNDLE":
-                    arch_score = 1
-            elif target_arch in ("armeabi-v7a", "arm-v7a"):
-                if "armeabi-v7a" in v_text or "arm-v7a" in v_text:
-                    arch_score = 0
-                elif v_type == "BUNDLE":
-                    arch_score = 1
-            elif target_arch in v_text:
-                arch_score = 0
-            elif v_type == "BUNDLE":
+            elif v_arch and v_arch != "universal" and target_arch != "universal" and target_abis <= set(v_arch.split("+")):
                 arch_score = 1
+            elif target_arch == "universal" and v_arch == "arm64-v8a+armeabi-v7a":
+                arch_score = 1
+            elif v_type == "BUNDLE":
+                arch_score = 2
 
-            # 2. DPI score (nodpi > 120-480dpi > 120-640dpi > any range dpi > anydpi > other)
+            # 2. Minimum Android score: prefer regular releases over 12L-only variants (e.g. "Android 8.0+" over "Android 12L+")
+            l_release_score = 1 if L_RELEASE_RE.search(v_text) else 0
+
+            # 3. DPI score (nodpi > 120-480dpi > 120-640dpi > any range dpi > anydpi > other)
             dpi_score = 99
             if target_dpi and target_dpi in v_text:
                 dpi_score = 0
@@ -338,10 +338,10 @@ class APKMirrorDownloader(BaseDownloader):
             else:
                 dpi_score = 6
 
-            # 3. Type score: APK (0) preferred over BUNDLE (1)
+            # 4. Type score: APK (0) preferred over BUNDLE (1)
             type_score = 0 if v_type == "APK" else 1
 
-            return (arch_score, dpi_score, type_score)
+            return (arch_score, l_release_score, dpi_score, type_score)
 
         valid_variants = [v for v in variants if score_variant(v)[0] < 90]
         if not valid_variants:
