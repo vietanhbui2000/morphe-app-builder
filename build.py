@@ -182,10 +182,7 @@ def check_updates(config_path: Path) -> int:
         cli_has_update = source_has_update.get(app.cli_source, False)
         patches_has_update = source_has_update.get(app.patches_source, False)
 
-        patch_source_changed = (
-            f"[`{app.patches_source}`]" not in app_line
-            and f"[{app.patches_source}]" not in app_line
-        )
+        patch_source_changed = f"[`{_get_patch_maker(app.patches_source)}`]" not in app_line
 
         version_changed = False
         if app.version and app.version.lower() != "auto":
@@ -619,11 +616,15 @@ def _format_version(raw_version: Optional[str]) -> str:
     return raw_version if raw_version.startswith("v") else f"v{raw_version}"
 
 
+def _get_patch_maker(patches_source: str) -> str:
+    """Return the GitHub owner of a patches repository (e.g. 'MorpheApp' for 'MorpheApp/morphe-patches')."""
+    return patches_source.split("/", 1)[0]
+
+
 def _format_apk_name(name: str, version: str, arch: str, patches_source: str) -> str:
     """Build the release APK file name: {app-name}_v{version}_{arch}_{patch-maker}.apk, where patch-maker is the GitHub owner of the patches repository. Universal builds omit the arch."""
-    patch_maker = patches_source.split("/", 1)[0]
     arch_part = "" if arch == "universal" else f"_{arch}"
-    return f"{name}_{_format_version(version)}{arch_part}_{patch_maker}.apk"
+    return f"{name}_{_format_version(version)}{arch_part}_{_get_patch_maker(patches_source)}.apk"
 
 
 def _get_result_apk_name(result: BuildResult) -> str:
@@ -841,7 +842,7 @@ def write_patch_summary(
                 target_links.append(f"({result.arch})")
 
         targets_suffix = f" {'; '.join(target_links)}" if target_links else ""
-        patch_tag = f" [`{patches_source}`]" if patches_source else ""
+        patch_tag = f" [`{_get_patch_maker(patches_source)}`]" if patches_source else ""
         new_app_lines[name] = f"{name}: {version}{patch_tag}{targets_suffix}  "
 
         cli_tag = first_result.cli_tag or "latest"
