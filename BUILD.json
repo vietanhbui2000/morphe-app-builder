@@ -1,0 +1,164 @@
+{
+  "YouTube": {
+    "version": "auto",
+    "arch": [
+      "auto"
+    ],
+    "cli_source": "MorpheApp/morphe-cli",
+    "patches_source": "MorpheApp/morphe-patches",
+    "output": [
+      {
+        "version": "21.35.448",
+        "arch": "universal",
+        "cli_tag": "v2.6.3",
+        "patches_tag": "v2.5.0",
+        "release": "261209020300",
+        "file": "YouTube_v21.35.448_MorpheApp.apk"
+      }
+    ]
+  },
+  "YouTube-Music": {
+    "version": "auto",
+    "arch": [
+      "arm64-v8a",
+      "armeabi-v7a"
+    ],
+    "cli_source": "MorpheApp/morphe-cli",
+    "patches_source": "MorpheApp/morphe-patches",
+    "output": [
+      {
+        "version": "9.35.54",
+        "arch": "arm64-v8a",
+        "cli_tag": "v2.6.3",
+        "patches_tag": "v2.5.0",
+        "release": "261209020300",
+        "file": "YouTube-Music_v9.35.54_arm64-v8a_MorpheApp.apk"
+      },
+      {
+        "version": "9.35.54",
+        "arch": "armeabi-v7a",
+        "cli_tag": "v2.6.3",
+        "patches_tag": "v2.5.0",
+        "release": "261209020300",
+        "file": "YouTube-Music_v9.35.54_armeabi-v7a_MorpheApp.apk"
+      }
+    ]
+  },
+  "Twitch": {
+    "version": "auto",
+    "arch": [
+      "auto"
+    ],
+    "cli_source": "MorpheApp/morphe-cli",
+    "patches_source": "arandomhooman/hoomans-morphe-patches",
+    "output": [
+      {
+        "version": "30.7.2",
+        "arch": "universal",
+        "cli_tag": "v2.6.3",
+        "patches_tag": "v1.53.0",
+        "release": "261209020300",
+        "file": "Twitch_v30.7.2_arandomhooman.apk"
+      }
+    ]
+  },
+  "TikTok": {
+    "version": "auto",
+    "arch": [
+      "auto"
+    ],
+    "cli_source": "MorpheApp/morphe-cli",
+    "patches_source": "icysymmetra/tiktok-patches-for-morphe",
+    "output": [
+      {
+        "version": "47.4.3",
+        "arch": "arm64-v8a+armeabi-v7a",
+        "cli_tag": "v2.6.3",
+        "patches_tag": "v0.10.0",
+        "release": "261209020300",
+        "file": "TikTok_v47.4.3_arm64-v8a-armeabi-v7a_icysymmetra.apk"
+      }
+    ]
+  },
+  "1.1.1.1": {
+    "version": "auto",
+    "arch": [
+      "auto"
+    ],
+    "cli_source": "MorpheApp/morphe-cli",
+    "patches_source": "rushiranpise/morphe-patches",
+    "output": [
+      {
+        "version": "6.38.11",
+        "arch": "universal",
+        "cli_tag": "v2.6.3",
+        "patches_tag": "v1.23.1",
+        "release": "261209020300",
+        "file": "1.1.1.1_v6.38.11_rushiranpise.apk"
+      }
+    ]
+  },
+  "Proton-VPN": {
+    "version": "auto",
+    "arch": [
+      "auto"
+    ],
+    "cli_source": "MorpheApp/morphe-cli",
+    "patches_source": "hxreborn/morphe-patches",
+    "output": [
+      {
+        "version": "5.22.3.0",
+        "arch": "universal",
+        "cli_tag": "v2.6.3",
+        "patches_tag": "v1.100.0",
+        "release": "261209020300",
+        "file": "Proton-VPN_v5.22.3.0_hxreborn.apk"
+      }
+    ]
+  },
+  "Adobe-Lightroom": {
+    "version": "auto",
+    "arch": [
+      "auto"
+    ],
+    "cli_source": "MorpheApp/morphe-cli",
+    "patches_source": "mich111discord/MightyMichs-Patches",
+    "output": [
+      {
+        "version": "12.0.02",
+        "arch": "arm64-v8a+x86_64",
+        "cli_tag": "v2.6.3",
+        "patches_tag": "v1.19.0",
+        "release": "261209020300",
+        "file": "Adobe-Lightroom_v12.0.02_arm64-v8a-x86_64_mich111discord.apk"
+      }
+    ]
+  },
+  "Adobe-Photoshop": {
+    "version": "auto",
+    "arch": [
+      "auto"
+    ],
+    "cli_source": "MorpheApp/morphe-cli",
+    "patches_source": "mich111discord/MightyMichs-Patches",
+    "output": [
+      {
+        "version": "1.7.0.2322",
+        "arch": "arm64-v8a",
+        "cli_tag": "v2.6.3",
+        "patches_tag": "v1.19.0",
+        "release": "261209020300",
+        "file": "Adobe-Photoshop_v1.7.0.2322_arm64-v8a_mich111discord.apk"
+      }
+    ]
+  },
+  "Meitu": {
+    "version": "auto",
+    "arch": [
+      "auto"
+    ],
+    "cli_source": "MorpheApp/morphe-cli",
+    "patches_source": "stivencop-lab/PatchLab",
+    "output": []
+  }
+}
