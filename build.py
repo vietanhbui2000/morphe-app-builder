@@ -9,6 +9,7 @@ import json
 import os
 import shutil
 import subprocess
+from dataclasses import asdict
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -39,8 +40,12 @@ APKS_DIR = DOWNLOADS_DIR / "apks"
 CLI_DIR = DOWNLOADS_DIR / "cli"
 PATCHES_DIR = DOWNLOADS_DIR / "patches"
 MANIFEST_PATH = DOWNLOADS_DIR / "targets_manifest.json"
+# Download failures, kept so a separate --patch-only run can still report them and skip their recipes
+FAILURES_PATH = DOWNLOADS_DIR / "failed_downloads.json"
 RELEASE_MD_PATH = ROOT_DIR / "RELEASE.md"
 LATEST_MD_PATH = ROOT_DIR / "LATEST.md"
+# Per-app recipe of the last successful build, used by --check-updates
+BUILD_JSON_PATH = ROOT_DIR / "BUILD.json"
 
 # ABIs from most to least common on devices, used to break ties when arch = "auto" ranks packages
 ABI_POPULARITY = ("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
@@ -64,185 +69,111 @@ def clean_workspace():
     for directory in (TEMP_DIR, OUTPUT_DIR):
         if directory.is_dir():
             shutil.rmtree(directory, ignore_errors=True)
-    for f in (RELEASE_MD_PATH, LATEST_MD_PATH):
+    for f in (BUILD_JSON_PATH, RELEASE_MD_PATH, LATEST_MD_PATH):
         if f.is_file():
             f.unlink(missing_ok=True)
     log_success("Workspace cleaned.")
 
 
-def load_release_markdown(path: Path) -> Tuple[Dict[str, str], Dict[str, str]]:
-    """Load existing apps and sources mapping from a markdown release notes file."""
-    apps: Dict[str, str] = {}
-    sources: Dict[str, str] = {}
+def load_build_recipes(path: Path) -> Dict[str, Dict[str, Any]]:
+    """Load the per-app build recipes from BUILD.json ({app name: recipe}). Missing or unreadable files count as no prior builds."""
     if not path.is_file():
-        return apps, sources
-
-    text = path.read_text(encoding="utf-8")
-    if "## Sources" in text:
-        apps_part, sources_part = text.split("## Sources", 1)
-    elif "---" in text:
-        apps_part, sources_part = text.split("---", 1)
-    else:
-        apps_part = text
-        sources_part = ""
-
-    for line in apps_part.splitlines():
-        line_s = line.strip()
-        if not line_s or line_s.startswith(("#", "ℹ", "└", "---")):
-            continue
-        if ":" in line_s:
-            name = line_s.split(":", 1)[0].strip()
-            apps[name] = line.rstrip() + "  "
-
-    for line in sources_part.splitlines():
-        line_s = line.strip()
-        if not line_s or line_s.startswith(("#", "ℹ", "└", "---")):
-            continue
-        if ":" in line_s:
-            src = line_s.split(":", 1)[0].strip()
-            sources[src] = line.rstrip() + "  "
-
-    return apps, sources
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        log_warn(f"Could not read {path.name}: {e}")
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
-def _extract_tag_from_source_line(line: str) -> str:
-    """Extract the version tag from a markdown source line (e.g. 'Owner/repo: [v1.0](url)')."""
-    if not line:
-        return ""
-    if "[" in line and "]" in line:
-        return line[line.find("[") + 1 : line.find("]")].strip()
-    if ":" in line:
-        return line.split(":", 1)[1].strip()
-    return ""
+def _get_recipe_changes(
+    app: AppConfig,
+    recipe: Dict[str, Any],
+    latest_tags: Dict[Tuple[str, str], str],
+) -> List[str]:
+    """Compare an app's config and the latest upstream tags against the recipe of its last successful build. Returns the reasons to rebuild."""
+    outputs = recipe.get("output") or []
+    if not outputs:
+        return ["no successful build"]
+
+    reasons: List[str] = []
+    for kind, source, version in (
+        ("cli", app.cli_source, app.cli_version),
+        ("patches", app.patches_source, app.patches_version),
+    ):
+        built_source = recipe.get(f"{kind}_source", "")
+        built_tag = outputs[0].get(f"{kind}_tag", "")
+        latest_tag = latest_tags.get((source, version), "")
+        if built_source != source:
+            reasons.append(f"{kind} source {built_source or 'none'} -> {source}")
+        elif latest_tag and latest_tag != built_tag:
+            reasons.append(f"{source} {built_tag or 'none'} -> {latest_tag}")
+
+    if recipe.get("version") != app.version:
+        reasons.append(f"version {recipe.get('version') or 'none'} -> {app.version}")
+    if recipe.get("arch") != app.arch:
+        reasons.append(f"arch {', '.join(recipe.get('arch') or ['none'])} -> {', '.join(app.arch)}")
+    return reasons
 
 
 def check_updates(config_path: Path) -> int:
-    """Check for upstream CLI and patches updates across all enabled apps."""
-    general, apps = load_config(config_path)
+    """
+    Decide which enabled apps to rebuild by comparing each app against its recipe in BUILD.json:
+    a new CLI or patches release, a changed CLI or patches source, or a changed version or arch setting.
+    Apps with no output (new apps, or apps that never built successfully) are always rebuilt.
+    """
+    _, apps = load_config(config_path)
     enabled_apps = [app for app in apps if app.enabled]
+    recipes = load_build_recipes(BUILD_JSON_PATH)
 
     log_stage("Checking for Upstream Updates")
 
-    # CLI sources first, then patches sources, deduplicated and order-preserving
-    all_sources = list(dict.fromkeys(
-        [app.cli_source for app in enabled_apps] + [app.patches_source for app in enabled_apps]
+    # Look up each (source, release strategy) pair once, CLI sources first
+    lookups = list(dict.fromkeys(
+        [(app.cli_source, app.cli_version) for app in enabled_apps]
+        + [(app.patches_source, app.patches_version) for app in enabled_apps]
     ))
-    total_checks = len(all_sources)
-
-    # Read state from LATEST.md (fallback to RELEASE.md)
-    latest_file = LATEST_MD_PATH if LATEST_MD_PATH.is_file() else (
-        RELEASE_MD_PATH if RELEASE_MD_PATH.is_file() else None
-    )
-    existing_apps, existing_sources = load_release_markdown(latest_file) if latest_file else ({}, {})
-    has_prior_state = bool(existing_apps or existing_sources)
-
-    source_current_tags: Dict[str, str] = {}
-    source_latest_tags: Dict[str, str] = {}
-    source_has_update: Dict[str, bool] = {}
-
-    source_target_versions: Dict[str, str] = {}
-    for app in enabled_apps:
-        source_target_versions[app.cli_source] = app.cli_version
-        source_target_versions[app.patches_source] = app.patches_version
-
-    for idx, source in enumerate(all_sources, 1):
-        group_start(f"Check [{idx}/{total_checks}]: {source}")
-        source_line = existing_sources.get(source, "")
-        current_tag = _extract_tag_from_source_line(source_line)
-        source_current_tags[source] = current_tag
-
-        log_info(f"Current: {current_tag or 'none'}")
-
-        target_version = source_target_versions.get(source, "latest")
+    latest_tags: Dict[Tuple[str, str], str] = {}
+    for idx, (source, version) in enumerate(lookups, 1):
+        group_start(f"Check [{idx}/{len(lookups)}]: {source} ({version})")
         latest_tag = ""
         try:
-            rel = github_client.get_release(source, target_version)
+            rel = github_client.get_release(source, version)
             if rel:
                 latest_tag = rel.get("tag_name", "")
         except Exception as e:
-            log_warn(f"Failed to fetch {target_version} release for {source}: {e}")
-
-        source_latest_tags[source] = latest_tag
-        log_info(f"Latest: {latest_tag or 'none'}")
-
-        has_update = bool(latest_tag and (not current_tag or current_tag != latest_tag))
-        source_has_update[source] = has_update
-
-        if has_update:
-            log_success("Updates available.")
-        else:
-            log_info("Up to date.")
+            log_warn(f"Failed to fetch {version} release for {source}: {e}")
+        latest_tags[(source, version)] = latest_tag
+        log_info(f"Latest: {latest_tag or 'unknown'}")
         group_end()
 
-    # Determine which apps need to be built
     apps_to_build: List[str] = []
     app_summary_rows: List[Tuple[str, str]] = []
-
     for app in enabled_apps:
-        if not has_prior_state:
+        recipe = recipes.get(app.name)
+        reasons = _get_recipe_changes(app, recipe if isinstance(recipe, dict) else {}, latest_tags)
+        if reasons:
             apps_to_build.append(app.name)
-            components = [
-                f"{app.cli_source} {source_latest_tags.get(app.cli_source) or 'latest'}".strip(),
-                f"{app.patches_source} {source_latest_tags.get(app.patches_source) or 'latest'}".strip(),
-            ]
-            app_summary_rows.append((app.name, " + ".join([c for c in components if c])))
-            continue
-
-        if app.name not in existing_apps:
-            apps_to_build.append(app.name)
-            app_summary_rows.append((app.name, "new app"))
-            continue
-
-        app_line = existing_apps[app.name]
-        cli_has_update = source_has_update.get(app.cli_source, False)
-        patches_has_update = source_has_update.get(app.patches_source, False)
-
-        patch_source_changed = f"[`{_get_patch_maker(app.patches_source)}`]" not in app_line
-
-        version_changed = False
-        if app.version and app.version.lower() != "auto":
-            fmt_ver = _format_version(app.version)
-            if f": {fmt_ver} " not in app_line and f": {app.version} " not in app_line:
-                version_changed = True
-
-        if cli_has_update or patches_has_update or patch_source_changed or version_changed:
-            apps_to_build.append(app.name)
-            reasons = []
-            if cli_has_update:
-                cli_tag = source_latest_tags.get(app.cli_source) or source_current_tags.get(app.cli_source, "")
-                reasons.append(f"{app.cli_source} {cli_tag}".strip())
-            if patches_has_update:
-                patches_tag = source_latest_tags.get(app.patches_source) or source_current_tags.get(app.patches_source, "")
-                reasons.append(f"{app.patches_source} {patches_tag}".strip())
-            if patch_source_changed:
-                reasons.append(f"source -> {app.patches_source}")
-            if version_changed:
-                reasons.append(f"version -> {app.version}")
-            app_summary_rows.append((app.name, " + ".join(reasons) if reasons else "updated"))
+            app_summary_rows.append((app.name, " + ".join(reasons)))
 
     print("=" * 70)
     print(f"{Colors.BOLD}CHECK SUMMARY{Colors.RESET}")
     print("=" * 70)
 
-    if app_summary_rows:
-        print("> Sources")
-        for source in all_sources:
-            current_tag = source_current_tags.get(source, "")
-            latest_tag = source_latest_tags.get(source, "")
-            if current_tag and latest_tag and current_tag != latest_tag:
-                print(f"{source}: {current_tag} -> {latest_tag}")
-            else:
-                print(f"{source}: {latest_tag or current_tag or 'unknown'}")
+    print("> Sources")
+    for (source, version), latest_tag in latest_tags.items():
+        print(f"{source} ({version}): {latest_tag or 'unknown'}")
 
+    if app_summary_rows:
         print("> Apps")
         for name, reason_str in app_summary_rows:
             icon = f"{Colors.YELLOW}[~]{Colors.RESET}"
             print(f"{icon} {name}: [{reason_str}] > TO BUILD")
-
         print("SHOULD_BUILD=1")
         print(f"APPS_TO_BUILD={','.join(apps_to_build)}")
     else:
-        print("All sources are up to date.")
+        print("All apps are up to date.")
         print("SHOULD_BUILD=0")
         print("APPS_TO_BUILD=")
 
@@ -584,6 +515,20 @@ def load_manifest() -> List[Dict[str, Any]]:
         return []
 
 
+def save_failed_downloads(failures: List[BuildResult]):
+    DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
+    FAILURES_PATH.write_text(json.dumps([asdict(f) for f in failures], indent=2), encoding="utf-8")
+
+
+def load_failed_downloads() -> List[BuildResult]:
+    if not FAILURES_PATH.is_file():
+        return []
+    try:
+        return [BuildResult(**f) for f in json.loads(FAILURES_PATH.read_text(encoding="utf-8"))]
+    except (OSError, ValueError, TypeError):
+        return []
+
+
 def _get_github_repo() -> str:
     repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
     if not repo:
@@ -685,6 +630,7 @@ def write_download_summary(
 
     if download_targets:
         save_manifest(download_targets)
+    save_failed_downloads(failed_downloads)
 
     return 0 if download_targets else 1
 
@@ -728,7 +674,7 @@ def write_patch_summary(
     general: Optional[GeneralConfig] = None,
     apps_map: Optional[Dict[str, AppConfig]] = None,
 ) -> int:
-    """Generate console summary, RELEASE.md (current run), and LATEST.md (all apps)."""
+    """Generate console summary, BUILD.json (per-app recipes), RELEASE.md (current run) and LATEST.md (all apps)."""
     if general is None:
         try:
             general, apps = load_config(ROOT_DIR / "config.toml")
@@ -800,99 +746,137 @@ def write_patch_summary(
         icon = f"{Colors.GREEN}[✓]{Colors.RESET}"
         print(f"{icon} Keystore: {keystore_name} > Newly generated & archived in output/ for release & artifact export")
 
-    # Format current build lines for successful results
     repo = _get_github_repo()
     release_tag = os.environ.get("RELEASE_TAG", "").strip()
 
-    new_app_lines: Dict[str, str] = {}
-    new_source_lines: Dict[str, str] = {}
+    # 1. Update BUILD.json, one entry per enabled app in config order (disabled and removed apps are dropped).
+    # Top level: the config the output was built from. output: one entry per APK of the last complete build.
+    # An entry only changes when all of its app's targets succeed, so a failed app keeps its working output
+    # and its old inputs, and the next check retries it. Apps that never built get their config and no output.
+    old_recipes = load_build_recipes(BUILD_JSON_PATH)
+    recipes: Dict[str, Dict[str, Any]] = {}
+    for name, app in (apps_map or {}).items():
+        if not app.enabled:
+            continue
+        app_results = grouped.get(name, [])
+        if app_results and all(result.success for result in app_results):
+            recipes[name] = {
+                "version": app.version,
+                "arch": app.arch,
+                "cli_source": app_results[0].cli_source,
+                "patches_source": app_results[0].patches_source,
+                "output": [
+                    {
+                        "version": result.version,
+                        "arch": result.arch,
+                        "cli_tag": result.cli_tag,
+                        "patches_tag": result.patches_tag,
+                        "release": release_tag,
+                        "file": _get_result_apk_name(result),
+                    }
+                    for result in app_results
+                ],
+            }
+        elif isinstance(old_recipes.get(name), dict) and old_recipes[name].get("output"):
+            recipes[name] = old_recipes[name]
+        else:
+            recipes[name] = {
+                "version": app.version,
+                "arch": app.arch,
+                "cli_source": app.cli_source,
+                "patches_source": app.patches_source,
+                "output": [],
+            }
+    BUILD_JSON_PATH.write_text(json.dumps(recipes, indent=2) + "\n", encoding="utf-8")
+    log_success(f"Wrote build recipes to {BUILD_JSON_PATH.name}")
 
+    # 2. Write RELEASE.md for Current Release: every app with at least one APK in this run
+    release_app_lines: List[str] = []
+    release_sources: Dict[str, str] = {}
     for name, app_results in grouped.items():
         success_results = [result for result in app_results if result.success]
         if not success_results:
             continue
-
         first_result = success_results[0]
-        version = _format_version(first_result.version)
-        patches_source = first_result.patches_source or (
-            apps_map[name].patches_source if apps_map and name in apps_map else (
-                general.default_patches_source if general else ""
-            )
-        )
-
-        target_links = []
-        is_multi = len(success_results) > 1
-        for result in success_results:
-            has_arch = is_multi or result.arch not in ("all", "universal", "")
-            arch_prefix = f"({result.arch}) " if has_arch else ""
-
-            if repo and release_tag:
-                dl_url = f"https://github.com/{repo}/releases/download/{release_tag}/{_get_result_apk_name(result)}"
-                target_links.append(f"{arch_prefix}[↓]({dl_url})")
-            elif arch_prefix:
-                target_links.append(f"({result.arch})")
-
-        targets_suffix = f" {'; '.join(target_links)}" if target_links else ""
-        patch_tag = f" [`{_get_patch_maker(patches_source)}`]" if patches_source else ""
-        new_app_lines[name] = f"{name}: {version}{patch_tag}{targets_suffix}  "
-
-        cli_tag = first_result.cli_tag or "latest"
-        cli_url = f"https://github.com/{first_result.cli_source}/releases/tag/{cli_tag}" if cli_tag != "latest" else f"https://github.com/{first_result.cli_source}/releases/latest"
-        new_source_lines[first_result.cli_source] = f"{first_result.cli_source}: [{cli_tag}]({cli_url})  "
-
-        patches_tag = first_result.patches_tag or "latest"
-        patches_url = f"https://github.com/{first_result.patches_source}/releases/tag/{patches_tag}" if patches_tag != "latest" else f"https://github.com/{first_result.patches_source}/releases/latest"
-        new_source_lines[first_result.patches_source] = f"{first_result.patches_source}: [{patches_tag}]({patches_url})  "
-
-    # 1. Write RELEASE.md for Current Release (only apps built in this run)
-    release_sections = []
-    if new_app_lines:
-        release_sections.append("## Apps\n\n" + "\n".join(new_app_lines.values()))
-        release_sections.append(
-            "ℹ Install [MicroG ↗](https://github.com/MorpheApp/MicroG-RE/releases/latest) "
-            "to enable Google account authentication and services for Morphe apps."
-        )
-
-    if new_source_lines:
-        release_sections.append("## Sources\n\n" + "\n".join(new_source_lines.values()))
-
-    RELEASE_MD_PATH.write_text("\n\n".join(release_sections) + ("\n" if release_sections else ""), encoding="utf-8")
+        assets = [(result.arch, _get_result_apk_name(result)) for result in success_results]
+        release_app_lines.append(_format_notes_app_line(
+            name, first_result.version, first_result.patches_source, assets, repo, release_tag
+        ))
+        release_sources[first_result.cli_source] = first_result.cli_tag
+        release_sources[first_result.patches_source] = first_result.patches_tag
+    _write_release_notes(RELEASE_MD_PATH, release_app_lines, release_sources)
     log_success(f"Wrote current release notes to {RELEASE_MD_PATH.name}")
 
-    # 2. Write LATEST.md for Pinned Release (cumulative for ALL apps)
-    latest_file = LATEST_MD_PATH if LATEST_MD_PATH.is_file() else (
-        RELEASE_MD_PATH if RELEASE_MD_PATH.is_file() else None
-    )
-    existing_apps, existing_sources = load_release_markdown(latest_file) if latest_file else ({}, {})
-    existing_apps.update(new_app_lines)
-    existing_sources.update(new_source_lines)
-
-    ordered_app_lines: List[str] = []
-    if apps_map:
-        for app_name in apps_map:
-            if app_name in existing_apps:
-                ordered_app_lines.append(existing_apps[app_name])
-        for app_name, line in existing_apps.items():
-            if app_name not in apps_map:
-                ordered_app_lines.append(line)
-    else:
-        ordered_app_lines = list(existing_apps.values())
-
-    latest_sections = []
-    if ordered_app_lines:
-        latest_sections.append("## Apps\n\n" + "\n".join(ordered_app_lines))
-        latest_sections.append(
-            "ℹ Install [MicroG ↗](https://github.com/MorpheApp/MicroG-RE/releases/latest) "
-            "to enable Google account authentication and services for Morphe apps."
+    # 3. Write LATEST.md for Pinned Release from BUILD.json: each built app's last complete build, in config order.
+    # All outputs of an app come from one build, so the first output stands for its version, tags and release.
+    built = {name: recipe["output"][0] for name, recipe in recipes.items() if recipe["output"]}
+    latest_app_lines = [
+        _format_notes_app_line(
+            name, first_output.get("version", ""), recipes[name]["patches_source"],
+            [(o.get("arch", ""), o.get("file", "")) for o in recipes[name]["output"]],
+            repo, first_output.get("release", ""),
         )
-
-    if existing_sources:
-        latest_sections.append("## Sources\n\n" + "\n".join(existing_sources.values()))
-
-    LATEST_MD_PATH.write_text("\n\n".join(latest_sections) + ("\n" if latest_sections else ""), encoding="utf-8")
+        for name, first_output in built.items()
+    ]
+    # List sources in app order; where apps were built against different tags of one source, show the newest build's tag
+    latest_sources: Dict[str, str] = {}
+    for name in built:
+        for kind in ("cli", "patches"):
+            latest_sources.setdefault(recipes[name][f"{kind}_source"], "")
+    for name in sorted(built, key=lambda n: built[n].get("release", "")):
+        for kind in ("cli", "patches"):
+            latest_sources[recipes[name][f"{kind}_source"]] = built[name].get(f"{kind}_tag", "")
+    latest_sources.pop("", None)
+    _write_release_notes(LATEST_MD_PATH, latest_app_lines, latest_sources)
     log_success(f"Wrote pinned release notes to {LATEST_MD_PATH.name}")
 
     return 0 if any(r.success for r in results) else 1
+
+
+def _format_notes_app_line(
+    name: str,
+    version: str,
+    patches_source: str,
+    assets: List[Tuple[str, str]],
+    repo: str,
+    release_tag: str,
+) -> str:
+    """
+    Format one app line of the release notes from its (arch, file name) assets, e.g.
+    'YouTube: v21.30.216 [`MorpheApp`] [↓](url)' or 'YouTube-Music: v9.30.53 [`MorpheApp`] (arm64-v8a) [↓](url); (x86) [↓](url)'.
+    Without a repository or release tag (local runs) the links are left out.
+    """
+    target_links = []
+    is_multi = len(assets) > 1
+    for arch, file_name in assets:
+        arch_prefix = f"({arch}) " if is_multi or arch not in ("all", "universal", "") else ""
+        if repo and release_tag:
+            target_links.append(f"{arch_prefix}[↓](https://github.com/{repo}/releases/download/{release_tag}/{file_name})")
+        elif arch_prefix:
+            target_links.append(arch_prefix.strip())
+
+    targets_suffix = f" {'; '.join(target_links)}" if target_links else ""
+    patch_tag = f" [`{_get_patch_maker(patches_source)}`]" if patches_source else ""
+    return f"{name}: {_format_version(version)}{patch_tag}{targets_suffix}  "
+
+
+def _write_release_notes(path: Path, app_lines: List[str], sources: Dict[str, str]):
+    """Write a release notes file: the Apps section with the MicroG hint, then the Sources section ({source: tag})."""
+    sections = []
+    if app_lines:
+        sections.append("## Apps\n\n" + "\n".join(app_lines))
+        sections.append(
+            "ℹ Install [MicroG ↗](https://github.com/MorpheApp/MicroG-RE/releases/latest) "
+            "to enable Google account authentication and services for Morphe apps."
+        )
+    if sources:
+        source_lines = []
+        for source, tag in sources.items():
+            tag = tag or "latest"
+            url = f"https://github.com/{source}/releases/" + (f"tag/{tag}" if tag != "latest" else "latest")
+            source_lines.append(f"{source}: [{tag}]({url})  ")
+        sections.append("## Sources\n\n" + "\n".join(source_lines))
+    path.write_text("\n\n".join(sections) + ("\n" if sections else ""), encoding="utf-8")
 
 
 def main() -> int:
@@ -902,7 +886,7 @@ def main() -> int:
     parser.add_argument("--download-only", action="store_true", help="Download prebuilts and stock APKs only")
     parser.add_argument("--patch-only", action="store_true", help="Patch and sign pre-downloaded APKs only")
     parser.add_argument("--check-updates", action="store_true", help="Check for patch updates without building")
-    parser.add_argument("--clean", action="store_true", help="Clean temp, output, RELEASE.md, and LATEST.md artifacts")
+    parser.add_argument("--clean", action="store_true", help="Clean temp, output, BUILD.json, RELEASE.md and LATEST.md artifacts")
     parser.add_argument("--dry-run", action="store_true", help="Inspect execution plan without downloading or patching")
     args = parser.parse_args()
 
@@ -1052,6 +1036,7 @@ def main() -> int:
     # --------------------------------------------------------------------------
     if args.patch_only:
         targets_to_patch = load_manifest()
+        failed_downloads = load_failed_downloads()
         if not targets_to_patch:
             log_error("No downloaded targets found in manifest. Run with --download-only first or without flags.")
             return 1

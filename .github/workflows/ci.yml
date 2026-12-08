@@ -41,14 +41,14 @@ jobs:
       - name: Install Dependencies
         run: pip install -r requirements.txt
 
-      - name: Checkout Previous Release Notes
+      - name: Checkout Previous Build Recipes
         run: |
-          git checkout origin/releaselog LATEST.md RELEASE.md || true
+          git checkout origin/releaselog BUILD.json || true
 
       - name: Check for Updates
         id: check_step
         run: |
-          if [ "${{ github.event_name }}" == "push" ] || [ "${{ github.event_name }}" == "workflow_dispatch" ] || [ ! -f "LATEST.md" ]; then
+          if [ "${{ github.event_name }}" == "push" ] || [ "${{ github.event_name }}" == "workflow_dispatch" ] || [ ! -f "BUILD.json" ]; then
             echo "SHOULD_BUILD=1" >> "$GITHUB_OUTPUT"
             echo "APPS_TO_BUILD=" >> "$GITHUB_OUTPUT"
           else

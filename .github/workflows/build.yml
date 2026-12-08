@@ -82,9 +82,9 @@ jobs:
           RELEASE_TAG="$(date +'%y%m%d%H%M%S')"
           echo "RELEASE_TAG=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
 
-      - name: Checkout Previous Release Notes
+      - name: Checkout Previous Build Recipes
         run: |
-          git checkout origin/releaselog LATEST.md RELEASE.md || true
+          git checkout origin/releaselog BUILD.json || true
 
       - name: Patch & Sign APKs
         env:
@@ -150,16 +150,18 @@ jobs:
           git tag -d latest 2>/dev/null || true
           gh release create latest --title "Morphe App Builder" --notes "$NOTES_LATEST"
 
-      - name: Commit Release Notes to releaselog branch
+      - name: Commit Build Recipes & Release Notes to releaselog branch
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
+          cp -f BUILD.json build.tmp
           cp -f RELEASE.md release.tmp
           cp -f LATEST.md latest.tmp
           git checkout -f releaselog 2>/dev/null || git switch --discard-changes --orphan releaselog
+          mv -f build.tmp BUILD.json
           mv -f release.tmp RELEASE.md
           mv -f latest.tmp LATEST.md
-          git add RELEASE.md LATEST.md
+          git add BUILD.json RELEASE.md LATEST.md
           if ! git diff --cached --quiet; then
             git commit -m "Release ${{ steps.tag_gen.outputs.RELEASE_TAG }}"
             git push origin HEAD:releaselog

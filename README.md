@@ -27,7 +27,7 @@ The builder is designed for zero-maintenance CI/CD automation:
 2. Customize [`config.toml`](config.toml) with your preferred apps, patches, and architectures.
 3. Push changes to `main`:
    - **Automatic Trigger on Config Update**: Pushing edits to `config.toml` automatically starts a new build.
-   - **Daily Scheduled Check (`ci.yml`)**: Runs daily at 05:00 UTC+7. If upstream patch repositories have newer releases than your previous release, it triggers the build automatically.
+   - **Weekly Scheduled Check (`ci.yml`)**: Runs every Thursday at 05:00 UTC+7. It compares each app against its recipe from the last successful build (`BUILD.json` on the `releaselog` branch) and rebuilds only the apps with a new CLI or patches release, a changed source, or a changed `version` or `arch` setting. Apps that failed last time are retried.
    - **Manual Build (`build.yml`)**: Go to **Actions** $\rightarrow$ **Build APKs** $\rightarrow$ **Run workflow**.
 4. Download your patched and signed APKs directly from GitHub **Releases**.
 
@@ -68,7 +68,7 @@ pip install -r requirements.txt
   python build.py --dry-run
   ```
 
-- **Check for upstream patch updates**:
+- **Check which apps need a rebuild** (reads `BUILD.json` from the last build):
   ```bash
   python build.py --check-updates
   ```
@@ -133,12 +133,12 @@ morphe-app-builder/
 ├── keystore.keystore           # Release signing keystore (alias: vietanhbui2000)
 ├── KEYSTORE.md                 # Keystore management, PKCS12 format & signing guide
 ├── requirements.txt            # Python dependencies (requests, beautifulsoup4)
-├── build.py                    # Main CLI orchestrator (download, patch, RELEASE.md generation)
+├── build.py                    # Main CLI orchestrator (download, patch, BUILD.json and release notes)
 │
 ├── .github/                    # CI/CD automation
 │   └── workflows/
 │       ├── build.yml           # Automated build and GitHub Release workflow
-│       └── ci.yml              # Daily update check workflow
+│       └── ci.yml              # Weekly update check workflow
 │
 ├── bin/                        # Binary tools
 │   ├── apksigner.jar           # APK signing tool

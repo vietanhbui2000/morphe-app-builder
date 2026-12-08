@@ -13,7 +13,9 @@ venv/
 # Build and temporary artifacts
 temp/
 output/
+BUILD.json
 RELEASE.md
+LATEST.md
 *.tmp
 *.apk
 *.apkm
