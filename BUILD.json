@@ -110,8 +110,8 @@
         "version": "5.22.3.0",
         "arch": "universal",
         "cli_tag": "v2.6.3",
-        "patches_tag": "v1.100.0",
-        "release": "261209020300",
+        "patches_tag": "v1.101.0",
+        "release": "261210171653",
         "file": "Proton-VPN_v5.22.3.0_hxreborn.apk"
       }
     ]
@@ -125,12 +125,12 @@
     "patches_source": "mich111discord/MightyMichs-Patches",
     "output": [
       {
-        "version": "12.0.02",
+        "version": "12.0.11",
         "arch": "arm64-v8a+x86_64",
         "cli_tag": "v2.6.3",
-        "patches_tag": "v1.19.0",
-        "release": "261209020300",
-        "file": "Adobe-Lightroom_v12.0.02_arm64-v8a-x86_64_mich111discord.apk"
+        "patches_tag": "v1.21.0",
+        "release": "261210171653",
+        "file": "Adobe-Lightroom_v12.0.11_arm64-v8a-x86_64_mich111discord.apk"
       }
     ]
   },
@@ -146,8 +146,8 @@
         "version": "1.7.0.2322",
         "arch": "arm64-v8a",
         "cli_tag": "v2.6.3",
-        "patches_tag": "v1.19.0",
-        "release": "261209020300",
+        "patches_tag": "v1.21.0",
+        "release": "261210171653",
         "file": "Adobe-Photoshop_v1.7.0.2322_arm64-v8a_mich111discord.apk"
       }
     ]
