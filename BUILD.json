@@ -10,9 +10,9 @@
       {
         "version": "21.35.448",
         "arch": "universal",
-        "cli_tag": "v2.6.3",
-        "patches_tag": "v2.5.0",
-        "release": "261209020300",
+        "cli_tag": "v2.7.0",
+        "patches_tag": "v2.6.0",
+        "release": "261217091014",
         "file": "YouTube_v21.35.448_MorpheApp.apk"
       }
     ]
@@ -29,17 +29,17 @@
       {
         "version": "9.35.54",
         "arch": "arm64-v8a",
-        "cli_tag": "v2.6.3",
-        "patches_tag": "v2.5.0",
-        "release": "261209020300",
+        "cli_tag": "v2.7.0",
+        "patches_tag": "v2.6.0",
+        "release": "261217091014",
         "file": "YouTube-Music_v9.35.54_arm64-v8a_MorpheApp.apk"
       },
       {
         "version": "9.35.54",
         "arch": "armeabi-v7a",
-        "cli_tag": "v2.6.3",
-        "patches_tag": "v2.5.0",
-        "release": "261209020300",
+        "cli_tag": "v2.7.0",
+        "patches_tag": "v2.6.0",
+        "release": "261217091014",
         "file": "YouTube-Music_v9.35.54_armeabi-v7a_MorpheApp.apk"
       }
     ]
@@ -55,9 +55,9 @@
       {
         "version": "30.7.2",
         "arch": "universal",
-        "cli_tag": "v2.6.3",
+        "cli_tag": "v2.7.0",
         "patches_tag": "v1.53.0",
-        "release": "261209020300",
+        "release": "261217091014",
         "file": "Twitch_v30.7.2_arandomhooman.apk"
       }
     ]
@@ -71,12 +71,12 @@
     "patches_source": "icysymmetra/tiktok-patches-for-morphe",
     "output": [
       {
-        "version": "47.4.3",
+        "version": "48.1.3",
         "arch": "arm64-v8a+armeabi-v7a",
-        "cli_tag": "v2.6.3",
-        "patches_tag": "v0.10.0",
-        "release": "261209020300",
-        "file": "TikTok_v47.4.3_arm64-v8a-armeabi-v7a_icysymmetra.apk"
+        "cli_tag": "v2.7.0",
+        "patches_tag": "v0.11.0",
+        "release": "261217091014",
+        "file": "TikTok_v48.1.3_arm64-v8a-armeabi-v7a_icysymmetra.apk"
       }
     ]
   },
@@ -91,9 +91,9 @@
       {
         "version": "6.38.11",
         "arch": "universal",
-        "cli_tag": "v2.6.3",
-        "patches_tag": "v1.23.1",
-        "release": "261209020300",
+        "cli_tag": "v2.7.0",
+        "patches_tag": "v1.24.0",
+        "release": "261217091014",
         "file": "1.1.1.1_v6.38.11_rushiranpise.apk"
       }
     ]
@@ -109,9 +109,9 @@
       {
         "version": "5.22.3.0",
         "arch": "universal",
-        "cli_tag": "v2.6.3",
-        "patches_tag": "v1.101.0",
-        "release": "261210171653",
+        "cli_tag": "v2.7.0",
+        "patches_tag": "v1.106.0",
+        "release": "261217091014",
         "file": "Proton-VPN_v5.22.3.0_hxreborn.apk"
       }
     ]
@@ -127,9 +127,9 @@
       {
         "version": "12.0.11",
         "arch": "arm64-v8a+x86_64",
-        "cli_tag": "v2.6.3",
-        "patches_tag": "v1.21.0",
-        "release": "261210171653",
+        "cli_tag": "v2.7.0",
+        "patches_tag": "v1.21.1",
+        "release": "261217091014",
         "file": "Adobe-Lightroom_v12.0.11_arm64-v8a-x86_64_mich111discord.apk"
       }
     ]
@@ -145,9 +145,9 @@
       {
         "version": "1.7.0.2322",
         "arch": "arm64-v8a",
-        "cli_tag": "v2.6.3",
-        "patches_tag": "v1.21.0",
-        "release": "261210171653",
+        "cli_tag": "v2.7.0",
+        "patches_tag": "v1.21.1",
+        "release": "261217091014",
         "file": "Adobe-Photoshop_v1.7.0.2322_arm64-v8a_mich111discord.apk"
       }
     ]
