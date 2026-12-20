@@ -19,10 +19,6 @@ class DirectDownloader(BaseDownloader):
     def display_name(self) -> str:
         return "Direct"
 
-    def get_versions(self, url: str) -> list[str]:
-        # Direct URLs don't have dynamic version listing
-        return []
-
     def download(
         self,
         url: str,
@@ -36,7 +32,7 @@ class DirectDownloader(BaseDownloader):
         ext = ".apkm" if ".apkm" in formatted_url else (".xapk" if ".xapk" in formatted_url else ".apk")
         dest_path = output_path.parent / f"{output_path.name}{ext}"
 
-        log_info(f"[Direct] Downloading from {formatted_url}...", indent=2)
+        log_info(f"Downloading {dest_path.name}...", indent=2)
         if http_client.download_file(formatted_url, dest_path):
             return dest_path
 

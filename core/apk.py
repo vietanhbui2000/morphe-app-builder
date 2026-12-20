@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-APK manipulation utilities: APKEditor bundle merger, architecture stripping, and apksigner.
+APK manipulation utilities: APKEditor bundle merger, stock APK checks, and apksigner.
 """
 
 import shutil
@@ -11,7 +11,8 @@ from typing import Optional
 
 from core.github import github_client
 from core.http import http_client
-from core.logger import log_info, log_success, log_error
+from core.java import find_java, java_env, run_jar
+from core.logger import log_info, log_success, log_warn, log_error
 
 BIN_DIR = Path(__file__).resolve().parent.parent / "bin"
 APK_EDITOR = BIN_DIR / "APKEditor.jar"
@@ -38,10 +39,10 @@ def ensure_keystore(
         return True
 
     keystore_path.parent.mkdir(parents=True, exist_ok=True)
-    log_info(f"Keystore not found at {keystore_path}. Generating new keystore with keytool...", indent=2)
+    log_info(f"Generating {keystore_path.name}...")
 
     cmd = [
-        "keytool", "-genkeypair", "-v",
+        str(Path(find_java()).with_name("keytool")), "-genkeypair", "-v",
         "-keystore", str(keystore_path),
         "-storetype", "PKCS12",
         "-alias", keystore_alias,
@@ -54,9 +55,9 @@ def ensure_keystore(
     ]
 
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        result = subprocess.run(cmd, capture_output=True, text=True, check=False, env=java_env())
         if result.returncode == 0 and keystore_path.is_file() and keystore_path.stat().st_size > 0:
-            log_success(f"Generated new keystore at {keystore_path.name}", indent=2)
+            log_success(f"Generated {keystore_path.name}")
             if output_dir:
                 out_dir = Path(output_dir)
                 out_dir.mkdir(parents=True, exist_ok=True)
@@ -65,11 +66,11 @@ def ensure_keystore(
                 archive_path = out_dir / f"{keystore_path.stem}.zip"
                 with zipfile.ZipFile(archive_path, "w", zipfile.ZIP_DEFLATED) as zf:
                     zf.write(keystore_path, arcname=keystore_path.name)
-                log_success(f"Copied generated keystore to {out_keystore} and archived to {archive_path.name}", indent=2)
+                log_success(f"Copied {keystore_path.name} and {archive_path.name} to build/output/")
             return True
-        log_error(f"Failed to generate keystore via keytool: {result.stderr or result.stdout}", indent=2)
+        log_error(f"Could not generate {keystore_path.name}: {(result.stderr or result.stdout).strip()}")
     except Exception as e:
-        log_error(f"keytool not available to generate keystore: {e}", indent=2)
+        log_error(f"Could not run keytool: {e}")
 
     return False
 
@@ -83,73 +84,49 @@ def _resolve_apk_editor_asset() -> Optional[dict]:
                 return asset
     return None
 
-def ensure_apk_editor() -> bool:
-    if APK_EDITOR.is_file() and APK_EDITOR.stat().st_size > 0:
-        return True
-    APK_EDITOR.parent.mkdir(parents=True, exist_ok=True)
+def download_apk_editor() -> None:
+    """Download APKEditor.jar unless it is there from an earlier run. Only split bundles need it, so a failure does not stop the build."""
+    if zipfile.is_zipfile(APK_EDITOR):
+        log_success(f"Reused {APK_EDITOR.name} from an earlier run", indent=1)
+        return
+    log_info(f"Downloading {APK_EDITOR.name}...", indent=1)
     asset = _resolve_apk_editor_asset()
-    if not asset:
-        log_error("Could not resolve latest APKEditor release from GitHub", indent=2)
-        return False
-    asset_name = asset.get("name", "APKEditor.jar")
-    display_name = f"REAndroid_{asset_name}"
-    tmp_path = APK_EDITOR.parent / asset_name
-    log_info(f"Downloading {display_name}...", indent=2)
-    if not http_client.download_file(asset.get("browser_download_url", ""), tmp_path):
-        return False
-    if tmp_path != APK_EDITOR:
-        shutil.move(str(tmp_path), str(APK_EDITOR))
-    return True
+    if asset and http_client.download_file(asset.get("browser_download_url", ""), APK_EDITOR):
+        log_success(f"Downloaded {APK_EDITOR.name} from GitHub", indent=1)
+    else:
+        log_warn(f"Could not download {APK_EDITOR.name}, so split bundles cannot be merged", indent=1)
 
 def merge_bundle(
     bundle_path: Path,
     output_path: Path,
-    keystore_path: Optional[Path] = None,
-    keystore_alias: str = "",
-    keystore_password: str = ""
+    keystore_path: Path,
+    keystore_alias: str,
+    keystore_password: str
 ) -> bool:
-    """Merge a split APK bundle (.apkm, .xapk, or split zip) into a standalone APK."""
-    if not ensure_apk_editor():
-        log_error("APKEditor.jar is not available", indent=2)
+    """Merge a split APK bundle (.apkm, .xapk, or split zip) into a standalone, signed APK."""
+    if not APK_EDITOR.is_file():
+        log_error(f"{APK_EDITOR.name} is missing, run the download again", indent=2)
         return False
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     temp_unsigned_path = output_path.parent / f"{output_path.name}.unsigned.apk"
 
-    cmd = [
-        "java", "-jar", str(APK_EDITOR),
-        "merge",
-        "-i", str(bundle_path),
-        "-o", str(temp_unsigned_path),
-        "-clean-meta",
-        "-f"
-    ]
-
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, check=False)
-        if result.returncode != 0:
-            log_error(f"APKEditor merge failed: {result.stderr or result.stdout}", indent=2)
+        result = run_jar(APK_EDITOR, "merge", "-i", str(bundle_path), "-o", str(temp_unsigned_path), "-clean-meta", "-f")
+        if result.returncode != 0 or not zipfile.is_zipfile(temp_unsigned_path):
+            log_error(f"Could not merge {bundle_path.name}: {(result.stderr or result.stdout).strip()}", indent=2)
             return False
-
-        if temp_unsigned_path.is_file() and temp_unsigned_path.stat().st_size > 0:
-            if keystore_path and keystore_path.is_file():
-                if sign_apk(
-                    apk_path=temp_unsigned_path,
-                    keystore_path=keystore_path,
-                    keystore_alias=keystore_alias,
-                    keystore_password=keystore_password,
-                    output_path=output_path
-                ):
-                    return True
-            if output_path.is_file():
-                output_path.unlink()
-            shutil.move(str(temp_unsigned_path), str(output_path))
-            return True
+        return sign_apk(
+            apk_path=temp_unsigned_path,
+            keystore_path=keystore_path,
+            keystore_alias=keystore_alias,
+            keystore_password=keystore_password,
+            output_path=output_path
+        )
     except Exception as e:
-        log_error(f"Error running APKEditor: {e}", indent=2)
+        log_error(f"Could not run APKEditor: {e}", indent=2)
     finally:
-        if temp_unsigned_path.is_file():
-            temp_unsigned_path.unlink(missing_ok=True)
+        temp_unsigned_path.unlink(missing_ok=True)
 
     return False
 
@@ -179,86 +156,55 @@ def get_apk_architectures(apk_path: Path) -> list[str]:
                     elif "x86" in name_lower:
                         abis.add("x86")
     except Exception as e:
-        log_error(f"Failed to inspect APK architectures in {apk_path.name}: {e}", indent=2)
+        log_warn(f"Could not read the architectures of {apk_path.name}: {e}", indent=2)
 
     order = ["arm64-v8a", "armeabi-v7a", "x86_64", "x86"]
     return sorted(list(abis), key=lambda x: order.index(x) if x in order else 99)
 
-def strip_architectures(apk_path: Path, keep_arch: str, output_path: Path) -> bool:
-    """Remove all native libraries except those matching keep_arch by streaming zip entries."""
-    if keep_arch in ("all", "universal", "", "arm64-v8a+armeabi-v7a", "arm64-v8a + armeabi-v7a"):
-        if apk_path != output_path:
-            shutil.copy2(apk_path, output_path)
-        return True
-    normalized_keep = ARCH_ALIAS_MAP.get(keep_arch, keep_arch)
-
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_out_path = output_path.parent / f"{output_path.name}.stripped.tmp"
-
-    try:
-        with zipfile.ZipFile(apk_path, "r") as zin, zipfile.ZipFile(tmp_out_path, "w") as zout:
-            for item in zin.infolist():
-                if item.filename.startswith("lib/"):
-                    parts = item.filename.split("/", 2)
-                    if len(parts) >= 2 and parts[1]:
-                        abi = ARCH_ALIAS_MAP.get(parts[1], parts[1])
-                        if abi != normalized_keep:
-                            continue
-                zout.writestr(item, zin.read(item.filename))
-
-        if tmp_out_path.is_file() and tmp_out_path.stat().st_size > 0:
-            if output_path.is_file():
-                output_path.unlink()
-            shutil.move(str(tmp_out_path), str(output_path))
-            return True
-    except Exception as e:
-        log_error(f"Failed to strip architectures for {keep_arch}: {e}", indent=2)
-        if tmp_out_path.is_file():
-            tmp_out_path.unlink(missing_ok=True)
-
-    return False
+def check_stock_architecture(apk_path: Path, arch: str) -> Optional[str]:
+    """
+    Check that a downloaded stock APK or bundle holds native libraries for every requested ABI. Returns what is wrong
+    with it, or None if it is fine. Apps without native libraries fit all ABIs.
+    """
+    if arch in ("universal", "all", ""):
+        return None
+    wanted = {ARCH_ALIAS_MAP.get(a, a) for a in arch.split("+")}
+    available = get_apk_architectures(apk_path)
+    if available and not wanted <= set(available):
+        return f"it is built for {', '.join(available)}, not {arch}"
+    return None
 
 def sign_apk(
     apk_path: Path,
     keystore_path: Path,
     keystore_alias: str,
     keystore_password: str,
-    output_path: Optional[Path] = None
+    output_path: Path
 ) -> bool:
-    """Sign an APK using apksigner with PKCS12 keystore."""
+    """Sign an APK using apksigner with PKCS12 keystore. A failed run leaves no file at output_path, so it can never be released."""
     if not APK_SIGNER.is_file():
-        log_error(f"apksigner.jar not found at {APK_SIGNER}", indent=2)
+        log_error("apksigner.jar is missing", indent=2)
         return False
 
-    output_apk_path = output_path or apk_path
-
-    if not ensure_keystore(
-        keystore_path=keystore_path,
-        keystore_alias=keystore_alias,
-        keystore_password=keystore_password,
-        output_dir=output_apk_path.parent if output_apk_path else None
-    ):
-        log_error(f"Keystore file not available at {keystore_path}", indent=2)
-        return False
-
-    cmd = [
-        "java", "-jar", str(APK_SIGNER),
-        "sign",
-        "--ks", str(keystore_path),
-        "--ks-type", "PKCS12",
-        "--ks-pass", f"pass:{keystore_password}",
-        "--key-pass", f"pass:{keystore_password}",
-        "--ks-key-alias", keystore_alias,
-        "--out", str(output_apk_path),
-        str(apk_path)
-    ]
 
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, check=False)
-        if result.returncode == 0 and output_apk_path.is_file() and output_apk_path.stat().st_size > 0:
+        result = run_jar(
+            APK_SIGNER, "sign",
+            "--ks", str(keystore_path),
+            "--ks-type", "PKCS12",
+            "--ks-pass", f"pass:{keystore_password}",
+            "--key-pass", f"pass:{keystore_password}",
+            "--ks-key-alias", keystore_alias,
+            # v4 only serves incremental adb installs and leaves an .idsig file next to the APK
+            "--v4-signing-enabled", "false",
+            "--out", str(output_path),
+            str(apk_path)
+        )
+        if result.returncode == 0 and zipfile.is_zipfile(output_path):
             return True
-        log_error(f"apksigner signing failed: {result.stderr or result.stdout}", indent=2)
+        log_error(f"Could not sign {output_path.name}: {(result.stderr or result.stdout).strip()}", indent=2)
     except Exception as e:
-        log_error(f"Error executing apksigner: {e}", indent=2)
+        log_error(f"Could not run apksigner: {e}", indent=2)
 
+    output_path.unlink(missing_ok=True)
     return False

@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """
-Data models for configuration, build targets, and build results.
+Data models for configuration and patcher results.
 """
 
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any, Optional
 
 
@@ -13,7 +12,7 @@ class GeneralConfig:
     keystore: str = "keystore.keystore"
     keystore_alias: str = "vietanhbui2000"
     keystore_password: str = "1234567890"
-    default_cli_source: str = "MorpheApp/morphe-cli"
+    default_cli_source: str = "MorpheApp/morphe-desktop"
     default_cli_version: str = "latest"
     default_patches_source: str = "MorpheApp/morphe-patches"
     default_patches_version: str = "latest"
@@ -43,15 +42,8 @@ class AppConfig:
 
 
 @dataclass
-class BuildResult:
-    name: str
-    id: str
-    version: str
-    arch: str
-    success: bool
-    output_path: Optional[Path] = None
+class PatchOutcome:
+    """What a patcher run did. error_message is set only if the run produced no usable APK."""
     error_message: Optional[str] = None
-    cli_source: str = ""
-    cli_tag: str = ""
-    patches_source: str = ""
-    patches_tag: str = ""
+    applied_patches: list[str] = field(default_factory=list)
+    failed_patches: list[str] = field(default_factory=list)

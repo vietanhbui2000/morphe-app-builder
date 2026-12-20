@@ -4,18 +4,24 @@ Structured logger with ANSI colors and GitHub Actions group folding support.
 """
 
 import os
+import sys
 
 IS_GITHUB_ACTIONS = os.environ.get("GITHUB_ACTIONS") == "true"
+# Colors are for terminals and the Actions log, not for output piped to a file (https://no-color.org)
+USE_COLORS = not os.environ.get("NO_COLOR") and (IS_GITHUB_ACTIONS or sys.stdout.isatty())
+
+def _color(code: str) -> str:
+    return f"\033[{code}m" if USE_COLORS else ""
 
 class Colors:
-    RESET = "\033[0m"
-    BOLD = "\033[1m"
-    RED = "\033[91m"
-    GREEN = "\033[92m"
-    YELLOW = "\033[93m"
-    BLUE = "\033[94m"
-    MAGENTA = "\033[95m"
-    CYAN = "\033[96m"
+    RESET = _color("0")
+    BOLD = _color("1")
+    RED = _color("91")
+    GREEN = _color("92")
+    YELLOW = _color("93")
+    BLUE = _color("94")
+    MAGENTA = _color("95")
+    CYAN = _color("96")
 
 def log_info(msg: str, indent: int = 0) -> None:
     pad = "  " * indent
@@ -33,6 +39,11 @@ def log_error(msg: str, indent: int = 0) -> None:
     pad = "  " * indent
     print(f"{pad}{Colors.RED}[-]{Colors.RESET} {msg}", flush=True)
 
+def annotate_warning(title: str, msg: str) -> None:
+    """Show a warning on the summary page of the GitHub Actions run. Does nothing locally."""
+    if IS_GITHUB_ACTIONS:
+        print(f"::warning title={title}::{' '.join(msg.split())}", flush=True)
+
 def log_stage(msg: str) -> None:
     print(f"{Colors.BOLD}{Colors.BLUE}==>{Colors.RESET} {Colors.BOLD}{msg}{Colors.RESET}", flush=True)
 
@@ -42,11 +53,15 @@ def log_app_banner(index: int, total: int, name: str, app_id: str) -> None:
     print(f"[{index}/{total}] Processing {name} ({app_id})", flush=True)
     print(f"{line}{Colors.RESET}", flush=True)
 
+def log_summary_header(title: str) -> None:
+    line = "=" * 70
+    print(f"{line}\n{Colors.BOLD}{title}{Colors.RESET}\n{line}", flush=True)
+
 def group_start(title: str) -> None:
     if IS_GITHUB_ACTIONS:
         print(f"::group::{title}", flush=True)
     else:
-        print(f"\n{Colors.BOLD}{Colors.MAGENTA}--- {title} ---{Colors.RESET}")
+        print(f"\n{Colors.BOLD}{Colors.MAGENTA}--- {title} ---{Colors.RESET}", flush=True)
 
 def group_end() -> None:
     if IS_GITHUB_ACTIONS:

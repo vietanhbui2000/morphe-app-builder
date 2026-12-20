@@ -56,16 +56,19 @@ jobs:
           echo "Waiting for FlareSolverr to become ready..."
           for i in $(seq 1 30); do
             if curl -s http://localhost:8191/ > /dev/null 2>&1; then
-              echo "FlareSolverr is ready."
-              break
+              echo "FlareSolverr is ready"
+              exit 0
             fi
             sleep 2
           done
+          echo "::warning title=FlareSolverr did not start::Downloads that need to pass Cloudflare may fail"
 
       - name: Download Prebuilts & Stock APKs
+        env:
+          APPS: ${{ inputs.apps }}
         run: |
-          if [ -n "${{ inputs.apps }}" ]; then
-            python build.py --download-only --app "${{ inputs.apps }}"
+          if [ -n "$APPS" ]; then
+            python build.py --download-only --app "$APPS"
           else
             python build.py --download-only
           fi
@@ -81,6 +84,9 @@ jobs:
         run: |
           RELEASE_TAG="$(date +'%y%m%d%H%M%S')"
           echo "RELEASE_TAG=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          # The cleanup below keeps 10 releases: this one and the 9 before it
+          RECENT_RELEASES=$(gh release list --limit 100 --json tagName -q '.[].tagName' | grep -v '^latest$' | head -n 9 | xargs)
+          echo "RECENT_RELEASES=$RECENT_RELEASES" >> "$GITHUB_OUTPUT"
 
       - name: Checkout Previous Build Recipes
         run: |
@@ -89,6 +95,8 @@ jobs:
       - name: Patch & Sign APKs
         env:
           RELEASE_TAG: ${{ steps.tag_gen.outputs.RELEASE_TAG }}
+          RECENT_RELEASES: ${{ steps.tag_gen.outputs.RECENT_RELEASES }}
+          GITHUB_TOKEN: "" # Patching is offline and runs third-party patch code
         run: python build.py --patch-only
 
       - name: Upload Patched APKs
@@ -96,18 +104,18 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: patched-apks-${{ steps.tag_gen.outputs.RELEASE_TAG }}
-          path: output/*.apk
+          path: build/output/*.apk
           if-no-files-found: ignore
 
       - name: Upload Generated Keystores
-        if: always() && hashFiles('output/*.keystore', 'output/*.jks', 'output/*.p12') != ''
+        if: always() && hashFiles('build/output/*.keystore', 'build/output/*.jks', 'build/output/*.p12') != ''
         uses: actions/upload-artifact@v7
         with:
           name: generated-keystores-${{ steps.tag_gen.outputs.RELEASE_TAG }}
           path: |
-            output/*.keystore
-            output/*.jks
-            output/*.p12
+            build/output/*.keystore
+            build/output/*.jks
+            build/output/*.p12
           if-no-files-found: ignore
 
       - name: Capture Release Notes
@@ -129,16 +137,16 @@ jobs:
           TAG: "${{ steps.tag_gen.outputs.RELEASE_TAG }}"
           NOTES: "${{ steps.release_notes.outputs.NOTES }}"
         run: |
-          if [ -d "output" ] && [ "$(ls -A output/*.apk 2>/dev/null)" ]; then
-            RELEASE_FILES=(output/*.apk)
-            if [ -n "$(ls -A output/*.zip 2>/dev/null)" ]; then
-              RELEASE_FILES+=(output/*.zip)
+          if [ -d "build/output" ] && [ "$(ls -A build/output/*.apk 2>/dev/null)" ]; then
+            RELEASE_FILES=(build/output/*.apk)
+            if [ -n "$(ls -A build/output/*.zip 2>/dev/null)" ]; then
+              RELEASE_FILES+=(build/output/*.zip)
             fi
             gh release create "$TAG" "${RELEASE_FILES[@]}" \
               --title "$TITLE" \
               --notes "$NOTES"
           else
-            echo "No APKs found in output directory to publish."
+            echo "No APKs found in build/output to publish"
             exit 1
           fi
 
@@ -150,7 +158,7 @@ jobs:
           git tag -d latest 2>/dev/null || true
           gh release create latest --title "Morphe App Builder" --notes "$NOTES_LATEST"
 
-      - name: Commit Build Recipes & Release Notes to releaselog branch
+      - name: Commit Build Recipes & Release Notes to releaselog Branch
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
@@ -171,10 +179,17 @@ jobs:
         run: |
           echo "Cleaning older releases (keeping 10 most recent)..."
           ALL_TAGS=$(gh release list --limit 100 --json tagName -q '.[].tagName' | grep -v '^latest$')
+          # Keep older releases that hold the last build of an enabled app, since LATEST.md links to them.
+          # BUILD.json is from the step above and no longer lists turned-off apps whose release is due for cleanup.
+          LINKED_TAGS=$(jq -r '.[].output[].release' BUILD.json | sort -u)
           TOTAL=$(echo "$ALL_TAGS" | grep -v '^$' | wc -l | tr -d ' ')
           if [ "$TOTAL" -gt 10 ]; then
             echo "$ALL_TAGS" | tail -n +11 | while read -r old_tag; do
               [ -n "$old_tag" ] || continue
+              if echo "$LINKED_TAGS" | grep -qx "$old_tag"; then
+                echo "Keeping old release: $old_tag (still linked from LATEST.md)"
+                continue
+              fi
               echo "Deleting old release: $old_tag"
               gh release delete "$old_tag" --yes --cleanup-tag || gh release delete "$old_tag" --yes || true
             done

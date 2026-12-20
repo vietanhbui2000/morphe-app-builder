@@ -1,18 +1,13 @@
 #!/usr/bin/env python3
 """
 Internet Archive Downloader (ia_url): parses file listings and downloads matched APKs.
-Supports BeautifulSoup if installed, with regex fallback.
 """
 
 import re
 from pathlib import Path
 from typing import Optional
 
-try:
-    from bs4 import BeautifulSoup
-    HAS_BS4 = True
-except ImportError:
-    HAS_BS4 = False
+from bs4 import BeautifulSoup
 
 from core.http import http_client
 from core.logger import log_info, log_warn
@@ -28,26 +23,8 @@ class IADownloader(BaseDownloader):
         return "Internet Archive"
 
     def _extract_links(self, html: str) -> list[str]:
-        if HAS_BS4:
-            soup = BeautifulSoup(html, "html.parser")
-            return [a["href"] for a in soup.find_all("a", href=True)]
-        else:
-            return re.findall(r'<a\s+(?:[^>]*?\s+)?href="([^"]*)"', html, re.IGNORECASE)
-
-    def get_versions(self, url: str) -> list[str]:
-        html = http_client.get_html(url)
-        if not html:
-            return []
-
-        versions = []
-        for href in self._extract_links(html):
-            match = re.search(r"-(\d+(\.\d+)+)-(all|arm64-v8a|arm-v7a|armeabi-v7a|x86_64|x86)", href)
-            if match:
-                v = match.group(1)
-                if v not in versions:
-                    versions.append(v)
-
-        return versions
+        soup = BeautifulSoup(html, "html.parser")
+        return [a["href"] for a in soup.find_all("a", href=True)]
 
     def download(
         self,
@@ -58,9 +35,9 @@ class IADownloader(BaseDownloader):
         output_path: Path,
         app_id: str = ""
     ) -> Optional[Path]:
-        log_info(f"[Internet Archive] Checking files for version {version} ({arch})...", indent=2)
+        log_info(f"Looking for version {version}...", indent=2)
         html = http_client.get_html(url)
-        if not html:
+        if html is None:
             return None
 
         clean_url = url.rstrip("/")
@@ -94,7 +71,7 @@ class IADownloader(BaseDownloader):
                     break
 
         if not matched_file:
-            log_warn(f"[Internet Archive] File matching version {version} not found", indent=2)
+            log_warn(f"Could not find version {version}", indent=2)
             return None
 
         file_url = f"{clean_url}/{matched_file}" if not matched_file.startswith("http") else matched_file
@@ -102,7 +79,7 @@ class IADownloader(BaseDownloader):
         ext = ".apkm" if is_bundle else ".apk"
         dest_path = output_path.parent / f"{output_path.name}{ext}"
 
-        log_info(f"[Internet Archive] Downloading payload {matched_file}...", indent=2)
+        log_info(f"Downloading {dest_path.name}...", indent=2)
         if http_client.download_file(file_url, dest_path):
             return dest_path
 

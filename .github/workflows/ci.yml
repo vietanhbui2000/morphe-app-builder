@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   check:
-    name: Check New Updates
+    name: Check for Updates
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -48,20 +48,18 @@ jobs:
       - name: Check for Updates
         id: check_step
         run: |
-          if [ "${{ github.event_name }}" == "push" ] || [ "${{ github.event_name }}" == "workflow_dispatch" ] || [ ! -f "BUILD.json" ]; then
+          if [ "${{ github.event_name }}" == "workflow_dispatch" ] || [ ! -f "BUILD.json" ]; then
+            # Manual run or first build: build every app
             echo "SHOULD_BUILD=1" >> "$GITHUB_OUTPUT"
             echo "APPS_TO_BUILD=" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.event_name }}" == "push" ]; then
+            # config.toml changed: build only the apps whose own settings changed
+            python build.py --check-config | tee check.log
+            grep -E "^(SHOULD_BUILD|APPS_TO_BUILD)=" check.log >> "$GITHUB_OUTPUT"
           else
-            OUTPUT=$(python build.py --check-updates)
-            echo "$OUTPUT"
-            if echo "$OUTPUT" | grep -q "SHOULD_BUILD=1"; then
-              echo "SHOULD_BUILD=1" >> "$GITHUB_OUTPUT"
-              APPS=$(echo "$OUTPUT" | grep "^APPS_TO_BUILD=" | head -n1 | cut -d= -f2-)
-              echo "APPS_TO_BUILD=$APPS" >> "$GITHUB_OUTPUT"
-            else
-              echo "SHOULD_BUILD=0" >> "$GITHUB_OUTPUT"
-              echo "APPS_TO_BUILD=" >> "$GITHUB_OUTPUT"
-            fi
+            # Weekly run: build apps with new releases, changed settings or no successful build
+            python build.py --check-updates | tee check.log
+            grep -E "^(SHOULD_BUILD|APPS_TO_BUILD)=" check.log >> "$GITHUB_OUTPUT"
           fi
 
       - name: Clean Old Workflow Runs
@@ -69,7 +67,7 @@ jobs:
           gh run list -L 100 --json databaseId -q '.[].databaseId' | tail -n +15 | xargs -I ID gh api "repos/$GITHUB_REPOSITORY/actions/runs/ID" -X DELETE || true
 
   build:
-    name: To Build
+    name: Build APKs
     needs: check
     if: needs.check.outputs.should_build == '1'
     permissions:

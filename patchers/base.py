@@ -5,9 +5,11 @@ BasePatcher abstract interface.
 
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Optional
 
-from core.models import AppConfig
+from core.models import AppConfig, PatchOutcome
+
+class VersionResolutionError(Exception):
+    """The patch bundle names no version to build. The message says why."""
 
 class BasePatcher(ABC):
     @property
@@ -22,8 +24,11 @@ class BasePatcher(ABC):
         patches_path: Path,
         app_id: str,
         mode: str = "auto"
-    ) -> Optional[str]:
-        """Query patch bundle to find compatible version ('auto' for all patches, 'latest' for newest, 'beta' for beta/pre-release)."""
+    ) -> str:
+        """
+        Query patch bundle to find compatible version ('auto' for all patches, 'latest' for newest, 'beta' for beta/pre-release).
+        Raises VersionResolutionError if there is none.
+        """
         pass
 
     @abstractmethod
@@ -34,9 +39,10 @@ class BasePatcher(ABC):
         stock_apk_path: Path,
         output_path: Path,
         app_config: AppConfig,
+        version: str,
         keystore_path: Path,
         keystore_alias: str,
         keystore_password: str
-    ) -> bool:
-        """Run patching process and write final APK."""
+    ) -> PatchOutcome:
+        """Run patching process and write final APK. The outcome has an error_message if the APK must not be released."""
         pass

@@ -12,14 +12,36 @@ import tempfile
 from pathlib import Path
 from typing import Any, Optional
 
+from core.java import find_java, java_env, run_jar
 from core.logger import log_info, log_warn, log_error
-from core.models import AppConfig
-from patchers.base import BasePatcher
+from core.models import AppConfig, PatchOutcome
+from patchers.base import BasePatcher, VersionResolutionError
 
 def _version_key(version: str):
     """Sort key for semantic / numeric versions (e.g. '21.18.168' -> [21, 18, 168])."""
     parts = re.findall(r"\d+", version)
     return [int(p) for p in parts] if parts else [0]
+
+# One version of list-versions output, such as "21.35.448 (139 patches)" or "5.2 build 7 [versionCodes: ARM64_V8A=70] (1 patch)"
+VERSION_LINE_RE = re.compile(r"^(\d.*?)(?: \[versionCodes: [^\]]*\])? \((\d+) patch(?:es)?\)$")
+
+def _parse_version_counts(output: str, app_id: str) -> Optional[dict[str, int]]:
+    """
+    Read {version: number of patches that support it} for one app from list-versions output. Empty if the patches support
+    any version, None if the app is not listed. Only lines of the app's own block count: log lines hold other numbers
+    that look like versions, such as the one in the patch bundle's file name.
+    """
+    counts: Optional[dict[str, int]] = None
+    for line in output.splitlines():
+        line = line.strip()
+        if "Package name: " in line:
+            if counts is not None:
+                break
+            if line.split("Package name: ", 1)[1] == app_id:
+                counts = {}
+        elif counts is not None and (match := VERSION_LINE_RE.match(line)):
+            counts[match.group(1)] = int(match.group(2))
+    return counts
 
 class MorphePatcher(BasePatcher):
     @property
@@ -32,112 +54,32 @@ class MorphePatcher(BasePatcher):
         patches_path: Path,
         app_id: str,
         mode: str = "auto"
-    ) -> Optional[str]:
-        """Query Morphe CLI to find the compatible version for a package from the patch bundle."""
-        cmd_prefixes = []
+    ) -> str:
+        """Ask Morphe CLI which app versions the patch bundle supports and pick one for this mode."""
+        args = ["list-versions", "--patches", str(patches_path), "-f", app_id]
         if mode == "beta":
-            for x_flag in ("-x", "--experimental"):
-                for p_flag in ("--patches", "-p"):
-                    cmd_prefixes.append([x_flag, p_flag])
-        for p_flag in ("--patches", "-p"):
-            cmd_prefixes.append([p_flag])
+            args.append("-x")
 
-        # 1. Try list-versions commands
-        for flags in cmd_prefixes:
-            cmd = [
-                "java", "-jar", str(cli_path),
-                "list-versions",
-                *flags, str(patches_path),
-                "-f", app_id
-            ]
-            try:
-                result = subprocess.run(cmd, capture_output=True, text=True, check=False)
-                if result.returncode == 0 and result.stdout:
-                    stdout = result.stdout
+        result = run_jar(cli_path, *args)
+        if result.returncode != 0:
+            raise VersionResolutionError(f"Morphe CLI could not read {patches_path.name}: {(result.stderr or result.stdout).strip()}")
 
-                    # If mode is auto, prefer "Most common compatible versions" (supporting all/most patches)
-                    if mode == "auto" and "Most common compatible versions:" in stdout:
-                        lines = stdout.split("Most common compatible versions:", 1)[1].splitlines()
-                        common_versions = []
-                        max_pcount = None
-                        for line in lines:
-                            line_s = line.strip()
-                            if not line_s or line_s.startswith("Index:") or ":" in line_s:
-                                break
-                            m = re.match(r"^(\d+(?:\.\d+)+)(?:\s*\(\s*(\d+)\s*(?:patch|patches)?\s*\))?", line_s)
-                            if m:
-                                ver = m.group(1)
-                                count = int(m.group(2)) if m.group(2) else 1
-                                if max_pcount is None:
-                                    max_pcount = count
-                                if count >= max_pcount:
-                                    common_versions.append(ver)
+        version_counts = _parse_version_counts(result.stdout, app_id)
+        if version_counts is None:
+            # No entry at all. Patches that are off by default do not count, so check whether those are the only ones.
+            result = run_jar(cli_path, *args, "-u")
+            version_counts = _parse_version_counts(result.stdout, app_id)
+            if version_counts is None:
+                raise VersionResolutionError(f"{patches_path.stem} has no patches for {app_id}")
+            log_warn(f"All patches for {app_id} are off by default. Turn on the ones you want with 'included_patches'", indent=1)
+        if not version_counts:
+            raise VersionResolutionError(f"{patches_path.stem} supports any version of {app_id}. Set an exact 'version' in config.toml")
 
-                        if common_versions:
-                            common_versions.sort(key=_version_key, reverse=True)
-                            return common_versions[0]
-
-                    # For "latest", "beta", or fallback if no "Most common" section:
-                    matches = re.findall(r"(\d+(\.\d+)+)", stdout)
-                    if matches:
-                        versions = sorted({m[0] for m in matches}, key=_version_key, reverse=True)
-                        return versions[0]
-            except Exception:
-                pass
-
-        # 2. Fallback to list-patches commands
-        list_patches_variants = []
-        if mode == "beta":
-            list_patches_variants.extend([
-                ["java", "-jar", str(cli_path), "list-patches", "-x", "-p", str(patches_path), "-f", app_id, "--with-packages", "--with-versions"],
-                ["java", "-jar", str(cli_path), "list-patches", "--experimental", "-p", str(patches_path), "-f", app_id, "--with-packages", "--with-versions"],
-            ])
-        list_patches_variants.extend([
-            ["java", "-jar", str(cli_path), "list-patches", "-p", str(patches_path), "-f", app_id, "--with-packages", "--with-versions"],
-            ["java", "-jar", str(cli_path), "list-patches", "-p", str(patches_path), "--with-packages", "--with-versions"],
-        ])
-
-        for cmd_list_patches in list_patches_variants:
-            try:
-                result = subprocess.run(cmd_list_patches, capture_output=True, text=True, check=False)
-                if result.returncode == 0 and result.stdout:
-                    lines = result.stdout.splitlines()
-                    found_pkg = False
-                    in_versions = False
-                    version_counts: dict[str, int] = {}
-                    all_versions: list[str] = []
-
-                    for line in lines:
-                        line_s = line.strip()
-                        if line_s.startswith("Package name:"):
-                            curr_pkg = line_s.split(":", 1)[1].strip()
-                            found_pkg = (curr_pkg == app_id)
-                            in_versions = False
-                        elif found_pkg and line_s.startswith("Compatible versions:"):
-                            in_versions = True
-                        elif in_versions:
-                            if not line_s or line_s.startswith("Index:") or line_s.startswith("Name:") or line_s.startswith("Package"):
-                                in_versions = False
-                            else:
-                                ver_match = re.match(r"^(\d+(\.\d+)+)", line_s)
-                                if ver_match:
-                                    ver = ver_match.group(1)
-                                    version_counts[ver] = version_counts.get(ver, 0) + 1
-                                    all_versions.append(ver)
-
-                    if mode == "auto" and version_counts:
-                        max_c = max(version_counts.values())
-                        top = [v for v, c in version_counts.items() if c == max_c]
-                        top.sort(key=_version_key, reverse=True)
-                        return top[0]
-
-                    if all_versions:
-                        all_versions = sorted(set(all_versions), key=_version_key, reverse=True)
-                        return all_versions[0]
-            except Exception:
-                pass
-
-        return None
+        if mode == "auto":
+            # Most patches first, then the newest version among those
+            most_patches = max(version_counts.values())
+            return max((v for v, count in version_counts.items() if count == most_patches), key=_version_key)
+        return max(version_counts, key=_version_key)
 
     def _build_options_json(self, options_dict: dict[str, dict[str, Any]], output_path: Path) -> bool:
         """
@@ -174,6 +116,24 @@ class MorphePatcher(BasePatcher):
             json.dump(payload, f, indent=2)
         return True
 
+    def _read_report(self, report: dict[str, Any], app_id: str, version: str) -> PatchOutcome:
+        """
+        Turn Morphe CLI's --result-file report into an outcome. With --force and --continue-on-error the CLI also exits
+        with 0 when no patch was applied or when the stock APK is another app or version, so those are checked here.
+        """
+        outcome = PatchOutcome(
+            applied_patches=report.get("appliedPatches", []),
+            failed_patches=[failed["name"] for failed in report.get("failedPatches", [])],
+        )
+        stock_id, stock_version = report.get("packageName"), report.get("packageVersion")
+        if (stock_id, stock_version) != (app_id, version):
+            outcome.error_message = f"stock APK is {stock_id} {stock_version}, not {app_id} {version}"
+        elif not outcome.applied_patches:
+            outcome.error_message = "no patch was applied"
+            if outcome.failed_patches:
+                outcome.error_message += f", {len(outcome.failed_patches)} failed"
+        return outcome
+
     def patch(
         self,
         cli_path: Path,
@@ -181,83 +141,92 @@ class MorphePatcher(BasePatcher):
         stock_apk_path: Path,
         output_path: Path,
         app_config: AppConfig,
+        version: str,
         keystore_path: Path,
         keystore_alias: str,
         keystore_password: str
-    ) -> bool:
+    ) -> PatchOutcome:
         output_path.parent.mkdir(parents=True, exist_ok=True)
         temp_dir = Path(tempfile.mkdtemp(prefix="morphe_patch_"))
         options_path = temp_dir / "options.json"
-
-        cmd = [
-            "java", "-jar", str(cli_path),
-            "patch",
-            "-p", str(patches_path)
-        ]
-
-        if app_config.exclusive_patches:
-            cmd.append("--exclusive")
-
-        for included in app_config.included_patches:
-            cmd.extend(["-e", included])
-
-        for excluded in app_config.excluded_patches:
-            cmd.extend(["-d", excluded])
-
-        if app_config.patcher_args:
-            cmd.extend(shlex.split(app_config.patcher_args))
-
-        if app_config.options and self._build_options_json(app_config.options, options_path):
-            cmd.extend(["--options-file", str(options_path)])
-
-        if keystore_path.is_file():
-            cmd.extend([
-                "--keystore", str(keystore_path),
-                "--keystore-entry-alias", keystore_alias,
-                "--keystore-password", keystore_password,
-                "--keystore-entry-password", keystore_password,
-            ])
-
-        cmd.extend([
-            "--force",
-            "--continue-on-error",
-            "-t", str(temp_dir),
-            "-o", str(output_path),
-            str(stock_apk_path)
-        ])
-
-        log_info(f"Running Morphe patcher: {' '.join(cmd[:6])} ...", indent=2)
+        report_path = temp_dir / "report.json"
 
         try:
+            cmd = [
+                find_java(), "-jar", str(cli_path),
+                "patch",
+                "-p", str(patches_path)
+            ]
+
+            if app_config.exclusive_patches:
+                cmd.append("--exclusive")
+
+            for included in app_config.included_patches:
+                cmd.extend(["-e", included])
+
+            for excluded in app_config.excluded_patches:
+                cmd.extend(["-d", excluded])
+
+            if app_config.patcher_args:
+                cmd.extend(shlex.split(app_config.patcher_args))
+
+            if app_config.options and self._build_options_json(app_config.options, options_path):
+                cmd.extend(["--options-file", str(options_path)])
+
+            if keystore_path.is_file():
+                cmd.extend([
+                    "--keystore", str(keystore_path),
+                    "--keystore-entry-alias", keystore_alias,
+                    "--keystore-password", keystore_password,
+                    "--keystore-entry-password", keystore_password,
+                ])
+
+            cmd.extend([
+                "--force",
+                "--continue-on-error",
+                "-t", str(temp_dir / "work"),
+                "--result-file", str(report_path),
+                "-o", str(output_path),
+                str(stock_apk_path)
+            ])
+
+            log_info("Running Morphe CLI...", indent=2)
+
             process = subprocess.Popen(
                 cmd,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
-                bufsize=1
+                bufsize=1,
+                env=java_env()
             )
 
             # Stream output
             for line in iter(process.stdout.readline, ''):
                 line_str = line.strip()
-                if not line_str:
+                if not line_str or line_str.startswith("DEBUG:"):
                     continue
                 if line_str.startswith("INFO:") or line_str.startswith("Applied:"):
                     log_info(line_str, indent=3)
-                elif "ERROR" in line_str or "FATAL" in line_str or "Exception" in line_str:
+                elif line_str.startswith("WARN:") or "ERROR" in line_str or "FATAL" in line_str or "Exception" in line_str:
                     log_warn(line_str, indent=3)
 
             process.stdout.close()
             return_code = process.wait()
 
-            if return_code == 0 and output_path.is_file() and output_path.stat().st_size > 0:
-                return True
-            else:
-                log_error(f"Patcher exited with code {return_code}", indent=2)
-                return False
+            report = json.loads(report_path.read_text(encoding="utf-8")) if report_path.is_file() else {}
+            outcome = self._read_report(report, app_config.id, version)
+            if return_code != 0 or not output_path.is_file() or output_path.stat().st_size == 0:
+                reason = report.get("failureReason") or f"exit code {return_code}"
+                outcome.error_message = f"Morphe CLI failed: {reason}"
+            if outcome.error_message:
+                log_error(outcome.error_message[0].upper() + outcome.error_message[1:], indent=2)
+            elif outcome.failed_patches:
+                log_warn(f"Patches that failed: {', '.join(outcome.failed_patches)}", indent=2)
+            return outcome
         except Exception as e:
-            log_error(f"Execution error during patching: {e}", indent=2)
-            return False
+            log_error(f"Could not run Morphe CLI: {e}", indent=2)
+            return PatchOutcome(error_message=f"could not run Morphe CLI: {e}")
         finally:
             shutil.rmtree(temp_dir, ignore_errors=True)
 

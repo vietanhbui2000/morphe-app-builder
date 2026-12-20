@@ -6,7 +6,7 @@ This document explains how APK signing, keystore management, and signature compa
 
 ## 1. Overview & Default Configuration
 
-Android requires all installed APKs to be cryptographically signed with an RSA certificate. In `morphe-app-builder`, APK signing occurs after patching and architecture filtering.
+Android requires all installed APKs to be cryptographically signed with an RSA certificate. `morphe-app-builder` signs at three points with the same keystore: after merging a split bundle, during patching, and on the finished APK.
 
 | Setting | Default Value | Description |
 | :--- | :--- | :--- |
@@ -31,7 +31,7 @@ keystore_password = "1234567890"
 - **PKCS#12 (`PKCS12`)**: The industry standard format (default in JDK 9+ and Android build tools). Fully supported by modern `apksigner`, `keytool`, and patcher CLIs.
 - **JKS (Java KeyStore)**: Legacy proprietary format from older Java versions. Modern `apksigner` on Java 21 rejects JKS by default (`toDerInputStream rejects tag type 0`) unless explicit flags are provided.
 
-`morphe-app-builder` uses **PKCS#12** by default and includes automatic multi-format detection fallback (`[default, PKCS12, JKS]`) in [`core/apk.py`](core/apk.py) during the signing phase.
+`morphe-app-builder` signs with **PKCS#12** keystores only. Convert a JKS keystore first, as shown in section 5.
 
 ---
 
@@ -53,7 +53,7 @@ keytool -genkeypair \
 ```
 
 When automatically generated at build time:
-1. **GitHub Release**: The keystore is archived into `output/keystore.zip` and attached alongside the release APKs so you can download it directly from the release page.
+1. **GitHub Release**: The keystore is archived into `build/output/{keystore name}.zip` and attached alongside the release APKs so you can download it directly from the release page.
 2. **Workflow Artifacts**: It is uploaded as a distinct workflow artifact (`generated-keystores-<RELEASE_TAG>`).
 
 You can extract the downloaded `keystore.zip`, place `keystore.keystore` at your repository root, and commit it to maintain seamless update compatibility across future builds.

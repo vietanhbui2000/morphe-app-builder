@@ -3,9 +3,19 @@
 BaseDownloader abstract interface.
 """
 
+import re
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Optional
+
+def mentions_version(text: str, version: str) -> bool:
+    """Whether a page title or link text names exactly this version: '1.2.3' is not in 'App 11.2.3' or 'App 1.2.34'."""
+    return re.search(rf"(?<![\d.]){re.escape(version)}(?!\.?\d)", text) is not None
+
+
+class SourceError(Exception):
+    """The source itself could not be read, so nothing is known about the version. The message says why."""
+
 
 class BaseDownloader(ABC):
     @property
@@ -18,11 +28,6 @@ class BaseDownloader(ABC):
     @abstractmethod
     def display_name(self) -> str:
         """Provider human-readable display name (e.g. APKMirror, APKPure, etc.)"""
-        pass
-
-    @abstractmethod
-    def get_versions(self, url: str) -> list[str]:
-        """Fetch list of available versions for the given app URL/category."""
         pass
 
     def get_available_architectures(self, url: str, version: str) -> list[str]:

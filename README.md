@@ -9,10 +9,11 @@ Built with a modular Python 3 engine, resilient multi-source downloaders (with t
 ## Features
 
 - Supports all official and community Morphe `.mpp` patch bundles.
-- Builds standalone, signed non-root APKs optimized for size via architecture stripping.
+- Builds standalone, signed non-root APKs, one per architecture or universal.
+- Checks every stock APK (package, version and architecture) and never releases an APK without applied patches.
 - Resolves compatible stock APK versions automatically from patch bundles.
 - Fallback downloader chain: APKMirror (with FlareSolverr), APKPure, Internet Archive, and Direct URLs.
-- Automated daily CI/CD builds with GitHub Releases publishing and changelog tracking.
+- Automated weekly CI/CD builds with GitHub Releases publishing and changelog tracking.
 - Fully declarative configuration in `config.toml` with inline patch options.
 
 ---
@@ -26,19 +27,52 @@ The builder is designed for zero-maintenance CI/CD automation:
 1. **Fork or clone** this repository.
 2. Customize [`config.toml`](config.toml) with your preferred apps, patches, and architectures.
 3. Push changes to `main`:
-   - **Automatic Trigger on Config Update**: Pushing edits to `config.toml` automatically starts a new build.
-   - **Weekly Scheduled Check (`ci.yml`)**: Runs every Thursday at 05:00 UTC+7. It compares each app against its recipe from the last successful build (`BUILD.json` on the `releaselog` branch) and rebuilds only the apps with a new CLI or patches release, a changed source, or a changed `version` or `arch` setting. Apps that failed last time are retried.
-   - **Manual Build (`build.yml`)**: Go to **Actions** $\rightarrow$ **Build APKs** $\rightarrow$ **Run workflow**.
-4. Download your patched and signed APKs directly from GitHub **Releases**.
+   - **Automatic Trigger on Config Update**: Pushing edits to `config.toml` builds the apps whose own settings changed, and new apps. Changes under `[general]` count for every app that uses them, except the keystore settings: start a manual build after changing those.
+   - **Weekly Scheduled Check (`ci.yml`)**: Runs every Thursday at 05:00 UTC+7. It compares each app against its recipe from the last successful build (`BUILD.json` on the `releaselog` branch) and rebuilds only the apps with a new CLI or patches release or changed settings. Apps that failed last time are retried.
+   - **Manual Build (`build.yml`)**: Go to **Actions** $\rightarrow$ **Build APKs** $\rightarrow$ **Run workflow**. It builds every enabled app, or only the ones you name.
+4. Download your patched and signed APKs directly from GitHub **Releases**. The **Latest** release always links to the most recent successful build of each app. An app you turn off stays there until its release is cleaned up (the 10 most recent are kept).
 
 ### 2. Local CLI Usage
 
 If you want to build APKs locally:
 
 #### Requirements & Setup
-Ensure Java 21+ and Python 3.11+ are installed:
+You need Python 3.11+ and Java 21+. Java is found through `JAVA_HOME`, `PATH`, or on macOS a Homebrew `openjdk@21`, even if it is not linked.
+
 ```bash
 pip install -r requirements.txt
+```
+
+With [uv](https://docs.astral.sh/uv/) there is nothing to install first. Use this in place of `python build.py` below:
+```bash
+uv run --with-requirements requirements.txt build.py
+```
+
+APKMirror and APKPure sit behind Cloudflare, which may block direct downloads. If it does, start FlareSolverr (needs Docker) and run the build again. `ia_url` and `direct_url` sources work without it.
+```bash
+docker run -d --name flaresolverr -p 8191:8191 ghcr.io/flaresolverr/flaresolverr:latest
+```
+
+Optional environment variables:
+
+| Variable | Use |
+| :--- | :--- |
+| `GITHUB_TOKEN` or `GH_TOKEN` | Raises the GitHub API limit from 60 to 5000 requests per hour, e.g. `GH_TOKEN=$(gh auth token) python build.py`. |
+| `FLARESOLVERR_URL` | FlareSolverr address. Default: `http://localhost:8191/v1`. |
+| `CFB_URL` | CloudflareBypass address, such as `http://localhost:8000/html`, used when FlareSolverr fails. Off by default. |
+| `NO_COLOR` | Turns colors off. They are already off when the output goes to a file. |
+
+Everything goes into `build/`, which is safe to delete:
+
+```text
+build/
+├── downloads/
+│   ├── apks/                  # Stock APKs, reused by the next run
+│   ├── cli/                   # Morphe CLI
+│   ├── patches/               # Patch bundles
+│   └── download_targets.json  # What was downloaded, or why not
+├── build_targets.json         # The recipe and result of every app
+└── output/                    # Finished APKs
 ```
 
 #### Commands
@@ -68,9 +102,11 @@ pip install -r requirements.txt
   python build.py --dry-run
   ```
 
-- **Check which apps need a rebuild** (reads `BUILD.json` from the last build):
+- **Check which apps need a rebuild**. This compares against `BUILD.json`, which only GitHub writes, so get it first:
   ```bash
-  python build.py --check-updates
+  git fetch origin releaselog && git show origin/releaselog:BUILD.json > BUILD.json
+  python build.py --check-updates   # new releases, changed settings and failed apps
+  python build.py --check-config    # changed settings and new apps only
   ```
 
 - **Custom config path**:
@@ -78,7 +114,7 @@ pip install -r requirements.txt
   python build.py -c custom_config.toml
   ```
 
-- **Clean temporary directories and build artifacts**:
+- **Remove `build/` and release files**:
   ```bash
   python build.py --clean
   ```
@@ -95,7 +131,7 @@ See [CONFIG.md](CONFIG.md) for configuration schema and [KEYSTORE.md](KEYSTORE.m
 keystore = "keystore.keystore"
 keystore_alias = "vietanhbui2000"
 keystore_password = "1234567890"
-default_cli_source = "MorpheApp/morphe-cli"
+default_cli_source = "MorpheApp/morphe-desktop"
 default_cli_version = "latest"
 default_patches_source = "MorpheApp/morphe-patches"
 default_patches_version = "latest"
@@ -106,7 +142,7 @@ default_patches_version = "latest"
 [YouTube]
 enabled = true
 id = "com.google.android.youtube"
-version = "auto"                         # "auto" (supports all patches), "latest", "beta", or pinned (e.g. "21.34.243")
+version = "auto"                         # "auto" (most patches), "latest", "beta", or pinned (e.g. "21.34.243")
 arch = "auto"                            # "auto" (universal, else the widest package published), "all", or e.g. ["arm64-v8a", "armeabi-v7a"]
 apkmirror_url = "https://www.apkmirror.com/apk/google-inc/youtube/"
 apkpure_url = "https://apkpure.com/youtube-app/com.google.android.youtube"
@@ -133,7 +169,7 @@ morphe-app-builder/
 ├── keystore.keystore           # Release signing keystore (alias: vietanhbui2000)
 ├── KEYSTORE.md                 # Keystore management, PKCS12 format & signing guide
 ├── requirements.txt            # Python dependencies (requests, beautifulsoup4)
-├── build.py                    # Main CLI orchestrator (download, patch, BUILD.json and release notes)
+├── build.py                    # Main CLI orchestrator (check, download, patch and summaries)
 │
 ├── .github/                    # CI/CD automation
 │   └── workflows/
@@ -146,11 +182,14 @@ morphe-app-builder/
 │
 ├── core/                       # Core engine utilities
 │   ├── config.py               # TOML parser with dotted table flattening
-│   ├── apk.py                  # Split APK merging, architecture stripping & apksigner
+│   ├── apk.py                  # Split APK merging, stock APK checks & apksigner
 │   ├── github.py               # GitHub API client (releases, .mpp/jar downloads)
 │   ├── http.py                 # HTTP client with FlareSolverr/CFB fallback
+│   ├── java.py                 # Java lookup and clean environment for Java subprocesses
 │   ├── logger.py               # Structured console & GitHub Actions group logger
-│   └── models.py               # Data structures (GeneralConfig, AppConfig, BuildResult)
+│   ├── models.py               # Data structures (GeneralConfig, AppConfig, PatchOutcome)
+│   ├── release.py              # GitHub only: BUILD.json, RELEASE.md and LATEST.md
+│   └── targets.py              # download_targets.json and build_targets.json: recipes and status
 │
 ├── downloaders/                # Downloader provider implementations (by fallback priority)
 │   ├── __init__.py             # Downloader registry & fallback dispatcher
@@ -163,6 +202,8 @@ morphe-app-builder/
 ├── patchers/                   # Patcher provider implementations
 │   ├── base.py                 # Abstract BasePatcher interface
 │   └── morphe.py               # Morphe engine (version query, options synthesis, patching)
+│
+├── tests/                      # Unit tests (python -m unittest discover tests)
 │
 └── LICENSE                     # GNU General Public License v3.0
 ```
