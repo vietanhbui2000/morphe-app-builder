@@ -70,7 +70,7 @@ build/
 │   ├── apks/                  # Stock APKs, reused by the next run
 │   ├── cli/                   # Morphe CLI
 │   ├── patches/               # Patch bundles
-│   └── download_targets.json  # What was downloaded, or why not
+│   └── download_targets.json  # What to download, and the result of each download
 ├── build_targets.json         # The recipe and result of every app
 └── output/                    # Finished APKs
 ```

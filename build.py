@@ -44,7 +44,7 @@ APKS_DIR = DOWNLOADS_DIR / "apks"
 CLI_DIR = DOWNLOADS_DIR / "cli"
 PATCHES_DIR = DOWNLOADS_DIR / "patches"
 OUTPUT_DIR = BUILD_DIR / "output"
-# What was downloaded, or why not. Written by the download phase, read by the patch phase
+# Everything to download. Written before downloading, then updated with the result of every download
 DOWNLOAD_TARGETS_PATH = DOWNLOADS_DIR / "download_targets.json"
 # The recipe of every app in this run. Written before patching, then updated with the result of every APK
 BUILD_TARGETS_PATH = BUILD_DIR / "build_targets.json"
@@ -202,27 +202,28 @@ def resolve_app_version(
     return app.version
 
 
-def download_prebuilts(apps: List[AppConfig], dry_run: bool = False) -> Dict[str, List[Dict[str, Any]]]:
-    """Download every CLI and patches file the apps need, each one once. Returns the "cli" and "patches" lists of download_targets.json."""
-    result: Dict[str, List[Dict[str, Any]]] = {"cli": [], "patches": []}
-    for kind, requests, download, directory in (
-        ("cli", [(app.cli_source, app.cli_version) for app in apps], github_client.download_cli, CLI_DIR),
-        ("patches", [(app.patches_source, app.patches_version) for app in apps], github_client.download_patches, PATCHES_DIR),
-    ):
-        for source, version in dict.fromkeys(requests):
-            if dry_run:
-                log_info(f"[DRY-RUN] Would download {source} ({version})", indent=1)
-                output: Output = {"tag": version, "status": success("dry run"), "file": ""}
-            else:
-                prebuilt = download(source, version, directory)
-                output = {"tag": prebuilt.tag}
-                if prebuilt.path:
-                    output["status"] = success("reused from an earlier run" if prebuilt.reused else "downloaded from GitHub")
-                    output["file"] = prebuilt.path.name
-                else:
-                    output["status"] = failed(prebuilt.error)
-            result[kind].append({"source": source, "version": version, "output": output})
-    return result
+def plan_downloads(apps: List[AppConfig]) -> Dict[str, Any]:
+    """List everything the apps need, for download_targets.json: each CLI and patches file once, and the stock APKs of every app. The outputs are filled in as the downloads finish."""
+    return {
+        "cli": [{"source": source, "version": version, "output": {}} for source, version in dict.fromkeys((app.cli_source, app.cli_version) for app in apps)],
+        "patches": [{"source": source, "version": version, "output": {}} for source, version in dict.fromkeys((app.patches_source, app.patches_version) for app in apps)],
+        "apks": {app.name: {"version": app.version, "arch": app.arch, "output": []} for app in apps},
+    }
+
+
+def download_prebuilt(kind: str, source: str, version: str, dry_run: bool = False) -> Output:
+    """Download one CLI or patches file. Returns its "output" for download_targets.json."""
+    if dry_run:
+        log_info(f"[DRY-RUN] Would download {source} ({version})", indent=1)
+        return {"tag": version, "status": success("dry run"), "file": ""}
+    if kind == "cli":
+        prebuilt = github_client.download_cli(source, version, CLI_DIR)
+    else:
+        prebuilt = github_client.download_patches(source, version, PATCHES_DIR)
+    if not prebuilt.path:
+        return {"tag": prebuilt.tag, "status": failed(prebuilt.error)}
+    detail = "reused from an earlier run" if prebuilt.reused else "downloaded from GitHub"
+    return {"tag": prebuilt.tag, "status": success(detail), "file": prebuilt.path.name}
 
 
 def download_stock_apks(app: AppConfig, cli: Output, patches: Output, dry_run: bool = False) -> List[Output]:
@@ -335,6 +336,10 @@ def download_stock_apks(app: AppConfig, cli: Output, patches: Output, dry_run: b
 def download_phase(apps: List[AppConfig], dry_run: bool = False) -> Dict[str, Any]:
     """Download the CLI, patches and stock APKs of all apps. Returns the content of download_targets.json."""
     log_stage("Downloading Prebuilts & Stock APKs")
+    downloads = plan_downloads(apps)
+    if not dry_run:
+        save_json(DOWNLOAD_TARGETS_PATH, downloads)
+        log_success(f"Wrote download targets to {DOWNLOAD_TARGETS_PATH.name}")
     total_tasks = len(apps) + 1
 
     group_start(f"Download [1/{total_tasks}]: Prebuilts")
@@ -342,7 +347,11 @@ def download_phase(apps: List[AppConfig], dry_run: bool = False) -> Dict[str, An
         log_info("[DRY-RUN] Would download APKEditor.jar", indent=1)
     else:
         download_apk_editor()
-    downloads: Dict[str, Any] = {**download_prebuilts(apps, dry_run), "apks": {}}
+    for kind in ("cli", "patches"):
+        for target in downloads[kind]:
+            target["output"] = download_prebuilt(kind, target["source"], target["version"], dry_run)
+            if not dry_run:
+                save_json(DOWNLOAD_TARGETS_PATH, downloads)
     group_end()
 
     for idx, app in enumerate(apps, 1):
@@ -350,15 +359,16 @@ def download_phase(apps: List[AppConfig], dry_run: bool = False) -> Dict[str, An
         log_app_banner(idx, len(apps), app.name, app.id)
         cli = find_prebuilt(downloads["cli"], app.cli_source, app.cli_version) or {}
         patches = find_prebuilt(downloads["patches"], app.patches_source, app.patches_version) or {}
-        downloads["apks"][app.name] = {"version": app.version, "arch": app.arch, "output": download_stock_apks(app, cli, patches, dry_run)}
+        downloads["apks"][app.name]["output"] = download_stock_apks(app, cli, patches, dry_run)
+        if not dry_run:
+            save_json(DOWNLOAD_TARGETS_PATH, downloads)
         group_end()
 
     log_summary_header("DOWNLOAD SUMMARY")
     for name, target in downloads["apks"].items():
         _print_app_summary(name, target["output"])
     if not dry_run:
-        save_json(DOWNLOAD_TARGETS_PATH, downloads)
-        log_success(f"Wrote download targets to {DOWNLOAD_TARGETS_PATH.name}")
+        log_success(f"Added download results to {DOWNLOAD_TARGETS_PATH.name}")
     return downloads
 
 
@@ -439,6 +449,7 @@ def patch_phase(apps: List[AppConfig], general: GeneralConfig, downloads: Dict[s
     build_targets = plan_build(apps, downloads)
     if not dry_run:
         save_json(BUILD_TARGETS_PATH, build_targets)
+        log_success(f"Wrote build targets to {BUILD_TARGETS_PATH.name}")
 
     left_out: List[Tuple[str, str]] = []
     for idx, app in enumerate((app for app in apps if app.name in build_targets), 1):
@@ -481,7 +492,7 @@ def patch_phase(apps: List[AppConfig], general: GeneralConfig, downloads: Dict[s
         log_warn(f"{target} was built without patches that failed: {patch_names}")
         annotate_warning(f"{target} was built without patches that failed", patch_names)
     if not dry_run:
-        log_success(f"Wrote build targets to {BUILD_TARGETS_PATH.name}")
+        log_success(f"Added build results to {BUILD_TARGETS_PATH.name}")
     return build_targets
 
 
@@ -614,6 +625,9 @@ def main() -> int:
         if not any(app.name in downloads.get("apks", {}) for app in enabled_apps):
             log_error("Nothing is downloaded yet. Run with --download-only first, or without flags")
             return 1
+        for target in downloads["apks"].values():
+            if not target["output"]:
+                target["output"] = [{"version": "unknown", "arch": arch, "status": failed("its download did not finish, run the download again")} for arch in target["arch"]]
         if config_path.stat().st_mtime > DOWNLOAD_TARGETS_PATH.stat().st_mtime:
             log_warn(f"{config_path.name} changed since the download. Run the download again if you changed versions, architectures or sources")
     else:

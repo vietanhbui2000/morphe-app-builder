@@ -163,6 +163,26 @@ class Targets(unittest.TestCase):
         ]}},
     }
 
+    def test_targets_are_written_before_the_work_and_updated_after_each_item(self):
+        seen: list[dict] = []
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "download_targets.json"
+            def fake_prebuilt(*_):
+                seen.append(json.loads(path.read_text()))
+                return {"tag": "v1", "status": "success - ok", "file": "f"}
+            def fake_apks(*_):
+                seen.append(json.loads(path.read_text()))
+                return self.downloads["apks"]["A"]["output"]
+            with mock.patch.object(build, "DOWNLOAD_TARGETS_PATH", path), mock.patch.object(build, "download_apk_editor"), \
+                    mock.patch.object(build, "download_prebuilt", fake_prebuilt), mock.patch.object(build, "download_stock_apks", fake_apks), \
+                    mock.patch("builtins.print"):
+                result = build.download_phase([self.app, AppConfig(name="B", id="b", cli_source="c/c", patches_source="p/p")])
+            self.assertEqual(json.loads(path.read_text()), result)
+        todo = seen[0]
+        self.assertEqual([(t["source"], t["output"]) for t in todo["cli"] + todo["patches"]], [("c/c", {}), ("p/p", {})])
+        self.assertEqual({name: t["output"] for name, t in todo["apks"].items()}, {"A": [], "B": []})
+        self.assertEqual([bool(t["output"]) for t in seen[-1]["apks"].values()], [True, False])
+
     def test_failed_downloads_stay_in_the_plan(self):
         target = build.plan_build([self.app], self.downloads)["A"]
         self.assertEqual(target["excluded_patches"], ["X"])
