@@ -2,7 +2,7 @@
 keystore = "keystore.keystore"
 keystore_alias = "vietanhbui2000"
 keystore_password = "1234567890"
-default_cli_source = "MorpheApp/morphe-cli"
+default_cli_source = "MorpheApp/morphe-desktop"
 default_cli_version = "latest"
 default_patches_source = "MorpheApp/morphe-patches"
 default_patches_version = "latest"
@@ -95,7 +95,7 @@ apkpure_url = "https://apkpure.com/projectivy-launcher/com.spocky.projengmenu"
 patches_source = "Entree3k/Morning-Entree-Patches"
 
 [Meitu]
-enabled = true
+enabled = false
 id = "com.mt.mtxx.mtxx"
 version = "auto"
 arch = "auto"
