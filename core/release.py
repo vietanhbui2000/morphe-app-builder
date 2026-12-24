@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Tuple
 
 from core.logger import log_success
 from core.models import AppConfig
-from core.targets import get_recipe, is_success, load_json, save_json
+from core.targets import is_success, load_json, save_json
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 BUILD_JSON_PATH = ROOT_DIR / "BUILD.json"
@@ -50,7 +50,7 @@ def _update_recipes(
     Apps that were turned off or removed from the config keep their entry until their release is cleaned up.
     """
     recipes: Dict[str, Dict[str, Any]] = {}
-    enabled_apps = {app.name: app for app in apps if app.enabled}
+    enabled_apps = {app.name for app in apps if app.enabled}
     for name in dict.fromkeys([*(app.name for app in apps), *old_recipes]):
         target = build_targets.get(name)
         old_recipe = old_recipes.get(name)
@@ -59,16 +59,16 @@ def _update_recipes(
             if has_old_output and _is_still_released(old_recipe):
                 recipes[name] = old_recipe
         elif target and target["output"] and all(is_success(output) for output in target["output"]):
-            # The recipe and what was released. The materials (cli_file, patches_file, stock_apk) and the status only matter to the build
-            recipe = {key: value for key, value in target.items() if key not in ("cli_file", "patches_file")}
-            recipe["output"] = [
-                {"version": output["version"], "arch": output["arch"], "release": release_tag, "file": output["file"]} for output in target["output"]
+            # The file names of the materials and the status only matter to the build
+            outputs = [
+                {**{key: output[key] for key in ("version", "arch", "cli_tag", "patches_tag")}, "release": release_tag, "file": output["file"]}
+                for output in target["output"]
             ]
-            recipes[name] = recipe
+            recipes[name] = {**target, "output": outputs}
         elif has_old_output:
             recipes[name] = old_recipe
         elif target:
-            recipes[name] = {**get_recipe(enabled_apps[name]), "output": []}
+            recipes[name] = {**target, "output": []}
         elif isinstance(old_recipe, dict):
             recipes[name] = old_recipe
     return recipes
@@ -102,9 +102,9 @@ def _get_sources(recipes: Dict[str, Dict[str, Any]]) -> Dict[str, str]:
     """{source: tag} in app order. Where apps were built against different tags of one source, the newest build's tag wins."""
     newest: Dict[str, Tuple[str, str]] = {}
     for recipe in recipes.values():
-        release = recipe["output"][0]["release"]
+        output = recipe["output"][0]
         for kind in ("cli", "patches"):
-            source, build = recipe[f"{kind}_source"], (release, recipe[f"{kind}_tag"])
+            source, build = recipe[f"{kind}_source"], (output["release"], output[f"{kind}_tag"])
             if source not in newest or build[0] > newest[source][0]:
                 newest[source] = build
     return {source: tag for source, (_, tag) in newest.items()}

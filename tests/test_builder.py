@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
@@ -17,7 +18,7 @@ from core.apk import check_stock_architecture
 from core.config import ConfigError, load_config
 from core.java import java_env
 from core.models import AppConfig, GeneralConfig, PatchOutcome
-from core.targets import load_app
+from core.targets import get_recipe, load_app
 from downloaders.apkmirror import APKMirrorDownloader
 from downloaders.base import SourceError, mentions_version
 from patchers.base import VersionResolutionError
@@ -149,8 +150,8 @@ class FindingVersionPages(unittest.TestCase):
             self.assertEqual(counts[0], counts[1], "the second lookup must not load anything")
 
 
-def make_output(version: str, **result: str) -> dict:
-    return {"version": version, "arch": "universal", **result}
+def make_output(version: str, tag: str, **result: str) -> dict:
+    return {"version": version, "arch": "universal", "cli_tag": tag, "patches_tag": tag, **result}
 
 
 class Targets(unittest.TestCase):
@@ -205,11 +206,12 @@ class Targets(unittest.TestCase):
         target = build.plan_build([self.app], self.downloads)["A"]
         self.assertEqual(target["excluded_patches"], ["X"])
         self.assertNotIn("dpi", target)
+        materials = {"cli_tag": "v1", "cli_file": "c.jar", "patches_tag": "v2", "patches_file": "p.mpp"}
         self.assertEqual(target["output"], [
-            {"version": "1.0", "arch": "arm64-v8a", "stock_apk": "a.apk"},
-            {"version": "1.0", "arch": "x86", "status": "failed - not found"},
+            {"version": "1.0", "arch": "arm64-v8a", **materials, "stock_apk": "a.apk"},
+            {"version": "1.0", "arch": "x86", **materials, "status": "failed - not found"},
         ])
-        self.assertEqual([target[key] for key in ("cli_tag", "cli_file", "patches_tag", "patches_file")], ["v1", "c.jar", "v2", "p.mpp"])
+        self.assertEqual({key for key in target if key.endswith(("_tag", "_file"))}, set(), "what was used belongs in output")
 
     def test_unfinished_download_is_a_failed_output(self):
         apks = {"A": {**self.downloads["apks"]["A"], "output": []}}
@@ -219,20 +221,28 @@ class Targets(unittest.TestCase):
             self.assertEqual([o["arch"] for o in outputs], ["arm64-v8a", "x86"])
             self.assertTrue(all("did not finish" in o["status"] for o in outputs))
 
-    def test_source_changed_after_the_download_is_not_patched(self):
-        app = AppConfig(name="A", id="a", cli_source="c/c", patches_source="other/p")
-        self.assertIn("run the download again", build.plan_build([app], self.downloads)["A"]["output"][0]["status"])
+    def test_download_settings_changed_after_the_download_are_not_patched(self):
+        for change in ({"patches_source": "other/p"}, {"cli_version": "v0"}, {"version": "2.0"}, {"arch": ["universal"]}, {"dpi": "nodpi"}):
+            output = build.plan_build([replace(self.app, **change)], self.downloads)["A"]["output"][0]
+            self.assertIn("download settings changed", output.get("status", ""), change)
+        output = build.plan_build([replace(self.app, included_patches=["Y"])], self.downloads)["A"]["output"][0]
+        self.assertEqual(output["stock_apk"], "a.apk", "patch settings do not need a new download")
+
+    def test_recipe_follows_the_config_order(self):
+        app = replace(self.app, dpi="nodpi", cli_version="v1", patches_version="v2")
+        self.assertEqual(list(get_recipe(app)), ["id", "version", "arch", "dpi", "cli_source", "cli_version", "patches_source", "patches_version", "excluded_patches"])
 
     def test_prebuilt_that_failed_to_download_has_no_file(self):
         failed = {"tag": "v3", "status": "failed - gone"}
         apks = {"A": {**self.downloads["apks"]["A"], "output": [{"version": "unknown", "arch": "x86", "status": "failed - gone"}]}}
         target = build.plan_build([self.app], {**self.downloads, "patches": [{**self.downloads["patches"][0], "output": failed}], "apks": apks})["A"]
-        self.assertEqual((target["patches_tag"], target.get("patches_file"), target["output"][0]["status"]), ("v3", None, "failed - gone"))
+        output = target["output"][0]
+        self.assertEqual((output["patches_tag"], output.get("patches_file"), output["status"]), ("v3", None, "failed - gone"))
 
     def test_only_apps_with_changed_settings_are_rebuilt_on_a_config_push(self):
         config = '[Same]\nid = "s"\n[Changed]\nid = "c"\nexcluded_patches = ["X"]\n[New]\nid = "n"\n[Failed]\nid = "f"\n[Off]\nid = "o"\nenabled = false\n'
-        recipe = {"version": "auto", "arch": ["auto"], "cli_source": "MorpheApp/morphe-desktop", "patches_source": "MorpheApp/morphe-patches", "cli_tag": "v1", "patches_tag": "v1"}
-        built = [make_output("1", release="1", file="a.apk")]
+        recipe = {"version": "auto", "arch": ["auto"], "cli_source": "MorpheApp/morphe-desktop", "patches_source": "MorpheApp/morphe-patches"}
+        built = [make_output("1", "v1", release="1", file="a.apk")]
         recipes = {"Same": {"id": "s", **recipe, "output": built}, "Changed": {"id": "c", **recipe, "output": built}, "Failed": {"id": "f", **recipe, "output": []}}
         with tempfile.TemporaryDirectory() as temp_dir:
             config_path, build_json = Path(temp_dir) / "config.toml", Path(temp_dir) / "BUILD.json"
@@ -248,14 +258,14 @@ class Targets(unittest.TestCase):
 class Release(unittest.TestCase):
     def write(self, recent_releases: str) -> tuple[dict, str, str]:
         """Build app On in release 12, with earlier builds of Failing (01), Off (05) and Removed (05). Returns BUILD.json, RELEASE.md and LATEST.md."""
-        def recipe(tag: str, *outputs: dict, **materials: str) -> dict:
-            return {"id": "x", "version": "auto", "arch": ["auto"], "cli_source": "c/c", "cli_tag": tag, "patches_source": "p/p", "patches_tag": tag, **materials, "output": list(outputs)}
+        def recipe(*outputs: dict) -> dict:
+            return {"id": "x", "version": "auto", "arch": ["auto"], "cli_source": "c/c", "patches_source": "p/p", "output": list(outputs)}
         def old(tag: str) -> dict:
-            return recipe("v1", make_output("1.0", release=tag, file="a.apk"))
-        apps = [AppConfig(name=name, id="x", enabled=name != "Off") for name in ("On", "Failing", "Off")]
-        good, bad = make_output("2.0", stock_apk="s.apk", status="success - ok", file="b.apk"), make_output("2.0", status="failed - no")
-        materials = {"cli_file": "c.jar", "patches_file": "p.mpp"}
-        targets = {"On": recipe("v2", good, **materials), "Failing": recipe("v2", good, bad, **materials)}
+            return recipe(make_output("1.0", "v1", release=tag, file="a.apk"))
+        apps = [AppConfig(name=name, id="x", enabled=name != "Off") for name in ("On", "Failing", "New", "Off")]
+        good = make_output("2.0", "v2", cli_file="c.jar", patches_file="p.mpp", stock_apk="s.apk", status="success - ok", file="b.apk")
+        bad = make_output("2.0", "v2", status="failed - no")
+        targets = {"On": recipe(good), "Failing": recipe(good, bad), "New": recipe(bad)}
         with tempfile.TemporaryDirectory() as temp_dir:
             paths = [Path(temp_dir) / name for name in ("BUILD.json", "RELEASE.md", "LATEST.md")]
             paths[0].write_text(json.dumps({"Failing": old("01"), "Off": old("05"), "Removed": old("05")}))
@@ -268,20 +278,18 @@ class Release(unittest.TestCase):
 
     def test_failed_apps_keep_their_last_good_build(self):
         recipes, notes, latest = self.write("")
-        self.assertEqual(recipes["On"], {
-            "id": "x", "version": "auto", "arch": ["auto"], "cli_source": "c/c", "cli_tag": "v2", "patches_source": "p/p", "patches_tag": "v2",
-            "output": [make_output("2.0", release="12", file="b.apk")],
-        })
+        self.assertEqual(recipes["On"]["output"], [make_output("2.0", "v2", release="12", file="b.apk")])
         self.assertEqual(recipes["Failing"]["output"][0]["release"], "01")
+        self.assertEqual(recipes["New"], {"id": "x", "version": "auto", "arch": ["auto"], "cli_source": "c/c", "patches_source": "p/p", "output": []})
         self.assertIn("Failing: v2.0 [`p`] [↓](https://github.com/me/repo/releases/download/12/b.apk)", notes)
         self.assertIn("Failing: v1.0 [`p`] [↓](https://github.com/me/repo/releases/download/01/a.apk)", latest)
         self.assertIn("p/p: [v2]", latest)
 
     def test_turned_off_apps_stay_while_their_release_exists(self):
-        self.assertEqual(list(self.write("11 10 09 08 07 06 05 04 03")[0]), ["On", "Failing", "Off", "Removed"])
+        self.assertEqual(list(self.write("11 10 09 08 07 06 05 04 03")[0]), ["On", "Failing", "New", "Off", "Removed"])
 
     def test_turned_off_apps_leave_with_their_release_but_enabled_apps_stay(self):
-        self.assertEqual(list(self.write("11 10 09 08 07 06 04 03 02")[0]), ["On", "Failing"])
+        self.assertEqual(list(self.write("11 10 09 08 07 06 04 03 02")[0]), ["On", "Failing", "New"])
 
 
 class Config(unittest.TestCase):

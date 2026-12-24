@@ -13,33 +13,30 @@ from typing import Any, Dict
 from core.logger import log_warn
 from core.models import AppConfig
 
-# Settings that decide what an APK looks like, in config.toml order. The first group is always written, the rest only when set.
-RECIPE_KEYS = ("id", "version", "arch", "cli_source", "patches_source")
-OPTIONAL_RECIPE_KEYS = (
-    "dpi", "cli_version", "patches_version", "exclusive_patches", "included_patches", "excluded_patches", "patcher_args", "options",
+# Written for every app. The other settings below are written only when set.
+REQUIRED_KEYS = ("id", "version", "arch", "cli_source", "patches_source")
+# Settings needed to fetch a stock APK, in config.toml order
+DOWNLOAD_KEYS = ("id", "version", "arch", "dpi", "apkmirror_url", "apkpure_url", "ia_url", "direct_url")
+# Settings that decide what an APK looks like, in config.toml order
+RECIPE_KEYS = (
+    "id", "version", "arch", "dpi", "cli_source", "cli_version", "patches_source", "patches_version",
+    "exclusive_patches", "included_patches", "excluded_patches", "patcher_args", "options",
 )
 
 
-# Settings needed to fetch a stock APK. The first group is always written, the rest only when set.
-DOWNLOAD_KEYS = ("id", "version", "arch")
-OPTIONAL_DOWNLOAD_KEYS = ("dpi", "apkmirror_url", "apkpure_url", "ia_url", "direct_url")
-
-
-def _pick_settings(app: AppConfig, keys: tuple[str, ...], optional_keys: tuple[str, ...]) -> Dict[str, Any]:
+def _pick_settings(app: AppConfig, keys: tuple[str, ...]) -> Dict[str, Any]:
     defaults = AppConfig(name="", id="")
-    settings = {key: getattr(app, key) for key in keys}
-    settings.update({key: getattr(app, key) for key in optional_keys if getattr(app, key) != getattr(defaults, key)})
-    return settings
+    return {key: getattr(app, key) for key in keys if key in REQUIRED_KEYS or getattr(app, key) != getattr(defaults, key)}
 
 
 def get_download_settings(app: AppConfig) -> Dict[str, Any]:
     """What to fetch for the app and where from, for download_targets.json."""
-    return _pick_settings(app, DOWNLOAD_KEYS, OPTIONAL_DOWNLOAD_KEYS)
+    return _pick_settings(app, DOWNLOAD_KEYS)
 
 
 def get_recipe(app: AppConfig) -> Dict[str, Any]:
     """The app's build settings. A push to config.toml rebuilds an app when these differ from its recipe in BUILD.json."""
-    return _pick_settings(app, RECIPE_KEYS, OPTIONAL_RECIPE_KEYS)
+    return _pick_settings(app, RECIPE_KEYS)
 
 
 def load_app(name: str, target: Dict[str, Any]) -> AppConfig:
