@@ -16,7 +16,8 @@ from core import http, release
 from core.apk import check_stock_architecture
 from core.config import ConfigError, load_config
 from core.java import java_env
-from core.models import AppConfig
+from core.models import AppConfig, GeneralConfig, PatchOutcome
+from core.targets import load_app
 from downloaders.apkmirror import APKMirrorDownloader
 from downloaders.base import SourceError, mentions_version
 from patchers.base import VersionResolutionError
@@ -148,16 +149,16 @@ class FindingVersionPages(unittest.TestCase):
             self.assertEqual(counts[0], counts[1], "the second lookup must not load anything")
 
 
-def make_output(version: str, tag: str, **result: str) -> dict:
-    return {"version": version, "arch": "universal", "cli_tag": tag, "patches_tag": tag, **result}
+def make_output(version: str, **result: str) -> dict:
+    return {"version": version, "arch": "universal", **result}
 
 
 class Targets(unittest.TestCase):
     app = AppConfig(name="A", id="a", arch=["arm64-v8a", "x86"], cli_source="c/c", patches_source="p/p", excluded_patches=["X"])
     downloads = {
-        "cli": [{"source": "c/c", "version": "latest", "output": {"tag": "v1", "status": "success - ok", "file": "c.jar"}}],
-        "patches": [{"source": "p/p", "version": "latest", "output": {"tag": "v2", "status": "success - ok", "file": "p.mpp"}}],
-        "apks": {"A": {"version": "auto", "arch": ["arm64-v8a", "x86"], "output": [
+        "cli": [{"source": "c/c", "version": "latest", "apps": ["A"], "output": {"tag": "v1", "status": "success - ok", "file": "c.jar"}}],
+        "patches": [{"source": "p/p", "version": "latest", "apps": ["A"], "output": {"tag": "v2", "status": "success - ok", "file": "p.mpp"}}],
+        "apks": {"A": {"id": "a", "version": "auto", "arch": ["arm64-v8a", "x86"], "output": [
             {"version": "1.0", "arch": "arm64-v8a", "status": "success - ok", "file": "a.apk"},
             {"version": "1.0", "arch": "x86", "status": "failed - not found"},
         ]}},
@@ -179,31 +180,59 @@ class Targets(unittest.TestCase):
                 result = build.download_phase([self.app, AppConfig(name="B", id="b", cli_source="c/c", patches_source="p/p")])
             self.assertEqual(json.loads(path.read_text()), result)
         todo = seen[0]
-        self.assertEqual([(t["source"], t["output"]) for t in todo["cli"] + todo["patches"]], [("c/c", {}), ("p/p", {})])
+        self.assertEqual([(t["source"], t["apps"], t["output"]) for t in todo["cli"] + todo["patches"]], [("c/c", ["A", "B"], {}), ("p/p", ["A", "B"], {})])
         self.assertEqual({name: t["output"] for name, t in todo["apks"].items()}, {"A": [], "B": []})
         self.assertEqual([bool(t["output"]) for t in seen[-1]["apks"].values()], [True, False])
+
+    def test_download_step_gets_everything_it_needs_from_its_list(self):
+        app = AppConfig(name="A", id="a", version="1.0", dpi="nodpi", apkmirror_url="m", ia_url="i", patches_source="p/p", excluded_patches=["X"])
+        target = build.plan_downloads([app])["apks"]["A"]
+        self.assertEqual(target, {"id": "a", "version": "1.0", "arch": ["auto"], "dpi": "nodpi", "apkmirror_url": "m", "ia_url": "i", "output": []})
+        loaded = load_app("A", target)
+        self.assertEqual((loaded.id, loaded.version, loaded.dpi, loaded.apkmirror_url, loaded.apkpure_url), ("a", "1.0", "nodpi", "m", None))
+
+    def test_build_step_gets_everything_it_needs_from_its_list(self):
+        target = build.plan_build([self.app], self.downloads)["A"]
+        with mock.patch.object(build, "plan_build", return_value={"A": target}), mock.patch.object(build, "_prepare_keystore"), \
+                mock.patch.object(build, "save_json"), mock.patch("builtins.print"), \
+                mock.patch.object(build, "patch_stock_apk", return_value=PatchOutcome(applied_patches=["Y"])) as patch:
+            build.patch_phase([], GeneralConfig(), {})
+        app, _, stock_apk, cli, patches, version, _ = patch.call_args.args
+        self.assertEqual((app, version), (self.app, "1.0"))
+        self.assertEqual([path.name for path in (stock_apk, cli, patches)], ["a.apk", "c.jar", "p.mpp"])
 
     def test_failed_downloads_stay_in_the_plan(self):
         target = build.plan_build([self.app], self.downloads)["A"]
         self.assertEqual(target["excluded_patches"], ["X"])
         self.assertNotIn("dpi", target)
         self.assertEqual(target["output"], [
-            {"version": "1.0", "arch": "arm64-v8a", "cli_tag": "v1", "patches_tag": "v2"},
-            {"version": "1.0", "arch": "x86", "cli_tag": "v1", "patches_tag": "v2", "status": "failed - not found"},
+            {"version": "1.0", "arch": "arm64-v8a", "stock_apk": "a.apk"},
+            {"version": "1.0", "arch": "x86", "status": "failed - not found"},
         ])
+        self.assertEqual([target[key] for key in ("cli_tag", "cli_file", "patches_tag", "patches_file")], ["v1", "c.jar", "v2", "p.mpp"])
+
+    def test_unfinished_download_is_a_failed_output(self):
+        apks = {"A": {**self.downloads["apks"]["A"], "output": []}}
+        for prebuilt_output in ({}, self.downloads["patches"][0]["output"]):
+            downloads = {**self.downloads, "patches": [{**self.downloads["patches"][0], "output": prebuilt_output}], "apks": apks}
+            outputs = build.plan_build([self.app], downloads)["A"]["output"]
+            self.assertEqual([o["arch"] for o in outputs], ["arm64-v8a", "x86"])
+            self.assertTrue(all("did not finish" in o["status"] for o in outputs))
 
     def test_source_changed_after_the_download_is_not_patched(self):
         app = AppConfig(name="A", id="a", cli_source="c/c", patches_source="other/p")
         self.assertIn("run the download again", build.plan_build([app], self.downloads)["A"]["output"][0]["status"])
 
-    def test_prebuilt_that_failed_to_download_is_not_used(self):
-        downloads = {**self.downloads, "patches": [{"source": "p/p", "version": "latest", "output": {"tag": "unknown", "status": "failed - gone"}}]}
-        self.assertTrue(all(o["status"].startswith("failed") for o in build.plan_build([self.app], downloads)["A"]["output"]))
+    def test_prebuilt_that_failed_to_download_has_no_file(self):
+        failed = {"tag": "v3", "status": "failed - gone"}
+        apks = {"A": {**self.downloads["apks"]["A"], "output": [{"version": "unknown", "arch": "x86", "status": "failed - gone"}]}}
+        target = build.plan_build([self.app], {**self.downloads, "patches": [{**self.downloads["patches"][0], "output": failed}], "apks": apks})["A"]
+        self.assertEqual((target["patches_tag"], target.get("patches_file"), target["output"][0]["status"]), ("v3", None, "failed - gone"))
 
     def test_only_apps_with_changed_settings_are_rebuilt_on_a_config_push(self):
         config = '[Same]\nid = "s"\n[Changed]\nid = "c"\nexcluded_patches = ["X"]\n[New]\nid = "n"\n[Failed]\nid = "f"\n[Off]\nid = "o"\nenabled = false\n'
-        recipe = {"version": "auto", "arch": ["auto"], "cli_source": "MorpheApp/morphe-desktop", "patches_source": "MorpheApp/morphe-patches"}
-        built = [make_output("1", "v1", release="1", file="a.apk")]
+        recipe = {"version": "auto", "arch": ["auto"], "cli_source": "MorpheApp/morphe-desktop", "patches_source": "MorpheApp/morphe-patches", "cli_tag": "v1", "patches_tag": "v1"}
+        built = [make_output("1", release="1", file="a.apk")]
         recipes = {"Same": {"id": "s", **recipe, "output": built}, "Changed": {"id": "c", **recipe, "output": built}, "Failed": {"id": "f", **recipe, "output": []}}
         with tempfile.TemporaryDirectory() as temp_dir:
             config_path, build_json = Path(temp_dir) / "config.toml", Path(temp_dir) / "BUILD.json"
@@ -219,13 +248,14 @@ class Targets(unittest.TestCase):
 class Release(unittest.TestCase):
     def write(self, recent_releases: str) -> tuple[dict, str, str]:
         """Build app On in release 12, with earlier builds of Failing (01), Off (05) and Removed (05). Returns BUILD.json, RELEASE.md and LATEST.md."""
-        def recipe(*outputs: dict) -> dict:
-            return {"id": "x", "version": "auto", "arch": ["auto"], "cli_source": "c/c", "patches_source": "p/p", "output": list(outputs)}
+        def recipe(tag: str, *outputs: dict, **materials: str) -> dict:
+            return {"id": "x", "version": "auto", "arch": ["auto"], "cli_source": "c/c", "cli_tag": tag, "patches_source": "p/p", "patches_tag": tag, **materials, "output": list(outputs)}
         def old(tag: str) -> dict:
-            return recipe(make_output("1.0", "v1", release=tag, file="a.apk"))
+            return recipe("v1", make_output("1.0", release=tag, file="a.apk"))
         apps = [AppConfig(name=name, id="x", enabled=name != "Off") for name in ("On", "Failing", "Off")]
-        good, bad = make_output("2.0", "v2", status="success - ok", file="b.apk"), make_output("2.0", "v2", status="failed - no")
-        targets = {"On": recipe(good), "Failing": recipe(good, bad)}
+        good, bad = make_output("2.0", stock_apk="s.apk", status="success - ok", file="b.apk"), make_output("2.0", status="failed - no")
+        materials = {"cli_file": "c.jar", "patches_file": "p.mpp"}
+        targets = {"On": recipe("v2", good, **materials), "Failing": recipe("v2", good, bad, **materials)}
         with tempfile.TemporaryDirectory() as temp_dir:
             paths = [Path(temp_dir) / name for name in ("BUILD.json", "RELEASE.md", "LATEST.md")]
             paths[0].write_text(json.dumps({"Failing": old("01"), "Off": old("05"), "Removed": old("05")}))
@@ -238,7 +268,10 @@ class Release(unittest.TestCase):
 
     def test_failed_apps_keep_their_last_good_build(self):
         recipes, notes, latest = self.write("")
-        self.assertEqual(recipes["On"]["output"], [make_output("2.0", "v2", release="12", file="b.apk")])
+        self.assertEqual(recipes["On"], {
+            "id": "x", "version": "auto", "arch": ["auto"], "cli_source": "c/c", "cli_tag": "v2", "patches_source": "p/p", "patches_tag": "v2",
+            "output": [make_output("2.0", release="12", file="b.apk")],
+        })
         self.assertEqual(recipes["Failing"]["output"][0]["release"], "01")
         self.assertIn("Failing: v2.0 [`p`] [↓](https://github.com/me/repo/releases/download/12/b.apk)", notes)
         self.assertIn("Failing: v1.0 [`p`] [↓](https://github.com/me/repo/releases/download/01/a.apk)", latest)

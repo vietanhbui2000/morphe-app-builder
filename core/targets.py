@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """
-Shape of the two target files: download_targets.json (what we asked for and what we got) and build_targets.json
-(the recipe of every app and its result). See "Directory Layout" in AGENTS.md for an example of each.
+Shape of the two target files. Each is a todo list made from config.toml, then a tracker of the results:
+download_targets.json (what to fetch and from where) and build_targets.json (the recipe and materials of every app).
+A step works only from its own file. See "Directory Layout" in AGENTS.md for an example of each.
 """
 
 import json
+from dataclasses import fields
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 
 from core.logger import log_warn
 from core.models import AppConfig
@@ -18,12 +20,31 @@ OPTIONAL_RECIPE_KEYS = (
 )
 
 
+# Settings needed to fetch a stock APK. The first group is always written, the rest only when set.
+DOWNLOAD_KEYS = ("id", "version", "arch")
+OPTIONAL_DOWNLOAD_KEYS = ("dpi", "apkmirror_url", "apkpure_url", "ia_url", "direct_url")
+
+
+def _pick_settings(app: AppConfig, keys: tuple[str, ...], optional_keys: tuple[str, ...]) -> Dict[str, Any]:
+    defaults = AppConfig(name="", id="")
+    settings = {key: getattr(app, key) for key in keys}
+    settings.update({key: getattr(app, key) for key in optional_keys if getattr(app, key) != getattr(defaults, key)})
+    return settings
+
+
+def get_download_settings(app: AppConfig) -> Dict[str, Any]:
+    """What to fetch for the app and where from, for download_targets.json."""
+    return _pick_settings(app, DOWNLOAD_KEYS, OPTIONAL_DOWNLOAD_KEYS)
+
+
 def get_recipe(app: AppConfig) -> Dict[str, Any]:
     """The app's build settings. A push to config.toml rebuilds an app when these differ from its recipe in BUILD.json."""
-    defaults = AppConfig(name="", id="")
-    recipe = {key: getattr(app, key) for key in RECIPE_KEYS}
-    recipe.update({key: getattr(app, key) for key in OPTIONAL_RECIPE_KEYS if getattr(app, key) != getattr(defaults, key)})
-    return recipe
+    return _pick_settings(app, RECIPE_KEYS, OPTIONAL_RECIPE_KEYS)
+
+
+def load_app(name: str, target: Dict[str, Any]) -> AppConfig:
+    """The app as one of the target files describes it. Settings the file does not hold keep their defaults."""
+    return AppConfig(name=name, **{f.name: target[f.name] for f in fields(AppConfig) if f.name in target})
 
 
 def success(detail: str) -> str:
@@ -43,9 +64,9 @@ def get_detail(output: Dict[str, Any]) -> str:
     return output.get("status", "").partition(" - ")[2]
 
 
-def find_prebuilt(entries: list[Dict[str, Any]], source: str, version: str) -> Optional[Dict[str, Any]]:
-    """The output of one CLI or patches request in download_targets.json. None if it was never asked for."""
-    return next((e["output"] for e in entries if (e["source"], e["version"]) == (source, version)), None)
+def find_prebuilt(entries: list[Dict[str, Any]], app_name: str) -> Dict[str, Any]:
+    """The CLI or patches entry of download_targets.json that serves this app."""
+    return next(entry for entry in entries if app_name in entry["apps"])
 
 
 def save_json(path: Path, data: Dict[str, Any]) -> None:

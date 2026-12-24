@@ -66,12 +66,12 @@ Everything goes into `build/`, which is safe to delete:
 
 ```text
 build/
+├── download_targets.json      # What to download, and the result of each download
 ├── downloads/
 │   ├── apks/                  # Stock APKs, reused by the next run
 │   ├── cli/                   # Morphe CLI
-│   ├── patches/               # Patch bundles
-│   └── download_targets.json  # What to download, and the result of each download
-├── build_targets.json         # The recipe and result of every app
+│   └── patches/               # Patch bundles
+├── build_targets.json         # What to build and with what, and the result of each app
 └── output/                    # Finished APKs
 ```
 

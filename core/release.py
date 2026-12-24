@@ -59,11 +59,12 @@ def _update_recipes(
             if has_old_output and _is_still_released(old_recipe):
                 recipes[name] = old_recipe
         elif target and target["output"] and all(is_success(output) for output in target["output"]):
-            outputs = [
-                {**{key: output[key] for key in ("version", "arch", "cli_tag", "patches_tag")}, "release": release_tag, "file": output["file"]}
-                for output in target["output"]
+            # The recipe and what was released. The materials (cli_file, patches_file, stock_apk) and the status only matter to the build
+            recipe = {key: value for key, value in target.items() if key not in ("cli_file", "patches_file")}
+            recipe["output"] = [
+                {"version": output["version"], "arch": output["arch"], "release": release_tag, "file": output["file"]} for output in target["output"]
             ]
-            recipes[name] = {**target, "output": outputs}
+            recipes[name] = recipe
         elif has_old_output:
             recipes[name] = old_recipe
         elif target:
@@ -101,9 +102,9 @@ def _get_sources(recipes: Dict[str, Dict[str, Any]]) -> Dict[str, str]:
     """{source: tag} in app order. Where apps were built against different tags of one source, the newest build's tag wins."""
     newest: Dict[str, Tuple[str, str]] = {}
     for recipe in recipes.values():
-        output = recipe["output"][0]
+        release = recipe["output"][0]["release"]
         for kind in ("cli", "patches"):
-            source, build = recipe[f"{kind}_source"], (output["release"], output[f"{kind}_tag"])
+            source, build = recipe[f"{kind}_source"], (release, recipe[f"{kind}_tag"])
             if source not in newest or build[0] > newest[source][0]:
                 newest[source] = build
     return {source: tag for source, (_, tag) in newest.items()}

@@ -31,7 +31,9 @@ from core.logger import (
 )
 from core.models import AppConfig, GeneralConfig, PatchOutcome
 from core.release import BUILD_JSON_PATH, LATEST_MD_PATH, RELEASE_MD_PATH, write_release_files
-from core.targets import failed, find_prebuilt, get_detail, get_recipe, is_success, load_json, save_json, success
+from core.targets import (
+    OPTIONAL_RECIPE_KEYS, RECIPE_KEYS, failed, find_prebuilt, get_detail, get_download_settings, get_recipe, is_success, load_app, load_json, save_json, success
+)
 from downloaders import get_download_sources_for_app
 from downloaders.base import SourceError
 from patchers.base import VersionResolutionError
@@ -45,8 +47,8 @@ CLI_DIR = DOWNLOADS_DIR / "cli"
 PATCHES_DIR = DOWNLOADS_DIR / "patches"
 OUTPUT_DIR = BUILD_DIR / "output"
 # Everything to download. Written before downloading, then updated with the result of every download
-DOWNLOAD_TARGETS_PATH = DOWNLOADS_DIR / "download_targets.json"
-# The recipe of every app in this run. Written before patching, then updated with the result of every APK
+DOWNLOAD_TARGETS_PATH = BUILD_DIR / "download_targets.json"
+# The recipe and materials of every app in this run. Written before patching, then updated with the result of every APK
 BUILD_TARGETS_PATH = BUILD_DIR / "build_targets.json"
 
 # One app in download_targets.json or build_targets.json, and one APK in its "output" list
@@ -83,8 +85,8 @@ def _get_setting_changes(app: AppConfig, recipe: Dict[str, Any]) -> List[str]:
     """Compare an app's settings in config.toml against its recipe in BUILD.json. Returns what changed."""
     new = get_recipe(app)
     changes: List[str] = []
-    for key in dict.fromkeys([*new, *recipe]):
-        if key == "output" or new.get(key) == recipe.get(key):
+    for key in (*RECIPE_KEYS, *OPTIONAL_RECIPE_KEYS):
+        if new.get(key) == recipe.get(key):
             continue
         label = key.replace("_", " ").replace("cli ", "CLI ")
         if key in ("included_patches", "excluded_patches", "exclusive_patches", "patcher_args", "options"):
@@ -97,15 +99,14 @@ def _get_setting_changes(app: AppConfig, recipe: Dict[str, Any]) -> List[str]:
 
 def _get_upstream_changes(app: AppConfig, recipe: Dict[str, Any], latest_tags: Dict[Tuple[str, str], str]) -> List[str]:
     """Compare the latest CLI and patches releases against the ones of the last successful build. Returns what is new."""
-    outputs = recipe.get("output")
-    if not outputs:
+    if not recipe.get("output"):
         return ["no successful build"]
     changes: List[str] = []
     for kind, source, version in (
         ("cli", app.cli_source, app.cli_version),
         ("patches", app.patches_source, app.patches_version),
     ):
-        built_tag = outputs[0].get(f"{kind}_tag", "")
+        built_tag = recipe.get(f"{kind}_tag", "")
         latest_tag = latest_tags.get((source, version), "")
         if recipe.get(f"{kind}_source") == source and latest_tag and latest_tag != built_tag:
             changes.append(f"{source} {built_tag or 'none'} -> {latest_tag}")
@@ -203,12 +204,21 @@ def resolve_app_version(
 
 
 def plan_downloads(apps: List[AppConfig]) -> Dict[str, Any]:
-    """List everything the apps need, for download_targets.json: each CLI and patches file once, and the stock APKs of every app. The outputs are filled in as the downloads finish."""
-    return {
-        "cli": [{"source": source, "version": version, "output": {}} for source, version in dict.fromkeys((app.cli_source, app.cli_version) for app in apps)],
-        "patches": [{"source": source, "version": version, "output": {}} for source, version in dict.fromkeys((app.patches_source, app.patches_version) for app in apps)],
-        "apks": {app.name: {"version": app.version, "arch": app.arch, "output": []} for app in apps},
-    }
+    """
+    Turn config.toml into download_targets.json: each CLI and patches file once with the apps it serves, and the stock APKs
+    of every app. The outputs are filled in as the downloads finish.
+    """
+    downloads: Dict[str, Any] = {"cli": [], "patches": [], "apks": {}}
+    for kind in ("cli", "patches"):
+        entries: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        for app in apps:
+            source, version = getattr(app, f"{kind}_source"), getattr(app, f"{kind}_version")
+            entry = entries.setdefault((source, version), {"source": source, "version": version, "apps": [], "output": {}})
+            entry["apps"].append(app.name)
+        downloads[kind] = list(entries.values())
+    for app in apps:
+        downloads["apks"][app.name] = {**get_download_settings(app), "output": []}
+    return downloads
 
 
 def download_prebuilt(kind: str, source: str, version: str, dry_run: bool = False) -> Output:
@@ -354,12 +364,12 @@ def download_phase(apps: List[AppConfig], dry_run: bool = False) -> Dict[str, An
                 save_json(DOWNLOAD_TARGETS_PATH, downloads)
     group_end()
 
-    for idx, app in enumerate(apps, 1):
-        group_start(f"Download [{idx + 1}/{total_tasks}]: {app.name}")
-        log_app_banner(idx, len(apps), app.name, app.id)
-        cli = find_prebuilt(downloads["cli"], app.cli_source, app.cli_version) or {}
-        patches = find_prebuilt(downloads["patches"], app.patches_source, app.patches_version) or {}
-        downloads["apks"][app.name]["output"] = download_stock_apks(app, cli, patches, dry_run)
+    for idx, (name, target) in enumerate(downloads["apks"].items(), 1):
+        app = load_app(name, target)
+        group_start(f"Download [{idx + 1}/{total_tasks}]: {name}")
+        log_app_banner(idx, len(apps), name, app.id)
+        cli, patches = (find_prebuilt(downloads[kind], name)["output"] for kind in ("cli", "patches"))
+        target["output"] = download_stock_apks(app, cli, patches, dry_run)
         if not dry_run:
             save_json(DOWNLOAD_TARGETS_PATH, downloads)
         group_end()
@@ -373,25 +383,43 @@ def download_phase(apps: List[AppConfig], dry_run: bool = False) -> Dict[str, An
 
 
 def plan_build(apps: List[AppConfig], downloads: Dict[str, Any]) -> Dict[str, Target]:
-    """Combine config.toml and download_targets.json into build_targets.json. Failed downloads stay in as failed outputs."""
+    """
+    Turn config.toml (the recipes) and download_targets.json (the materials) into build_targets.json. What could not be
+    downloaded stays in as a failed output.
+    """
     build_targets: Dict[str, Target] = {}
     for app in apps:
         if app.name not in downloads["apks"]:
             continue
-        cli = find_prebuilt(downloads["cli"], app.cli_source, app.cli_version)
-        patches = find_prebuilt(downloads["patches"], app.patches_source, app.patches_version)
-        outputs = []
-        for download in downloads["apks"][app.name]["output"]:
-            output = {
-                "version": download["version"], "arch": download["arch"],
-                "cli_tag": (cli or {}).get("tag", "unknown"), "patches_tag": (patches or {}).get("tag", "unknown"),
-            }
-            if not is_success(cli or {}) or not is_success(patches or {}):
-                output["status"] = download["status"] if not is_success(download) else failed("its CLI or patches source changed in config.toml, run the download again")
-            elif not is_success(download):
-                output["status"] = download["status"]
-            outputs.append(output)
-        build_targets[app.name] = {**get_recipe(app), "output": outputs}
+        target: Target = {}
+        source_changed = False
+        for key, value in get_recipe(app).items():
+            target[key] = value
+            if key in ("cli_source", "patches_source"):
+                kind = key.removesuffix("_source")
+                prebuilt = find_prebuilt(downloads[kind], app.name)
+                if (prebuilt["source"], prebuilt["version"]) != (value, getattr(app, f"{kind}_version")):
+                    source_changed = True
+                    target[f"{kind}_tag"] = "unknown"
+                    continue
+                target[f"{kind}_tag"] = prebuilt["output"].get("tag", "unknown")
+                if "file" in prebuilt["output"]:
+                    target[f"{kind}_file"] = prebuilt["output"]["file"]
+
+        download = downloads["apks"][app.name]
+        target["output"] = []
+        for stock_apk in download["output"] or [{"version": "unknown", "arch": arch} for arch in download["arch"]]:
+            output = {"version": stock_apk["version"], "arch": stock_apk["arch"]}
+            if "status" not in stock_apk:
+                output["status"] = failed("its download did not finish, run the download again")
+            elif not is_success(stock_apk):
+                output["status"] = stock_apk["status"]
+            elif source_changed:
+                output["status"] = failed("its CLI or patches source changed in config.toml, run the download again")
+            else:
+                output["stock_apk"] = stock_apk["file"]
+            target["output"].append(output)
+        build_targets[app.name] = target
     return build_targets
 
 
@@ -452,27 +480,26 @@ def patch_phase(apps: List[AppConfig], general: GeneralConfig, downloads: Dict[s
         log_success(f"Wrote build targets to {BUILD_TARGETS_PATH.name}")
 
     left_out: List[Tuple[str, str]] = []
-    for idx, app in enumerate((app for app in apps if app.name in build_targets), 1):
-        group_start(f"Patch [{idx}/{len(build_targets)}]: {app.name}")
-        log_app_banner(idx, len(build_targets), app.name, app.id)
-        cli = find_prebuilt(downloads["cli"], app.cli_source, app.cli_version) or {}
-        patches = find_prebuilt(downloads["patches"], app.patches_source, app.patches_version) or {}
+    for idx, (name, target) in enumerate(build_targets.items(), 1):
+        app = load_app(name, target)
+        group_start(f"Patch [{idx}/{len(build_targets)}]: {name}")
+        log_app_banner(idx, len(build_targets), name, app.id)
 
-        for download, output in zip(downloads["apks"][app.name]["output"], build_targets[app.name]["output"]):
-            target = _format_target(app.name, output["version"], output["arch"])
+        for output in target["output"]:
+            label = _format_target(name, output["version"], output["arch"])
             if "status" in output:
-                log_warn(f"Skipped {target}: {get_detail(output)}", indent=1)
+                log_warn(f"Skipped {label}: {get_detail(output)}", indent=1)
                 continue
 
-            log_stage(f"Patching {target}")
-            output_path = OUTPUT_DIR / _format_apk_name(app.name, output["version"], output["arch"], app.patches_source)
+            log_stage(f"Patching {label}")
+            output_path = OUTPUT_DIR / _format_apk_name(name, output["version"], output["arch"], app.patches_source)
             if dry_run:
-                log_info(f"[DRY-RUN] Would patch {target}", indent=1)
+                log_info(f"[DRY-RUN] Would patch {label}", indent=1)
                 output.update(status=success("dry run"), file=output_path.name)
                 continue
 
             outcome = patch_stock_apk(
-                app, general, APKS_DIR / download["file"], CLI_DIR / cli["file"], PATCHES_DIR / patches["file"], output["version"], output_path
+                app, general, APKS_DIR / output["stock_apk"], CLI_DIR / target["cli_file"], PATCHES_DIR / target["patches_file"], output["version"], output_path
             )
             if outcome.error_message:
                 output["status"] = failed(outcome.error_message)
@@ -480,7 +507,7 @@ def patch_phase(apps: List[AppConfig], general: GeneralConfig, downloads: Dict[s
                 detail = f"{len(outcome.applied_patches)} patch{'' if len(outcome.applied_patches) == 1 else 'es'} applied"
                 if outcome.failed_patches:
                     detail += f", {len(outcome.failed_patches)} failed: {', '.join(outcome.failed_patches)}"
-                    left_out.append((target, ", ".join(outcome.failed_patches)))
+                    left_out.append((label, ", ".join(outcome.failed_patches)))
                 output.update(status=success(detail), file=output_path.name)
             save_json(BUILD_TARGETS_PATH, build_targets)
         group_end()
@@ -488,9 +515,9 @@ def patch_phase(apps: List[AppConfig], general: GeneralConfig, downloads: Dict[s
     log_summary_header("PATCH SUMMARY")
     for name, target in build_targets.items():
         _print_app_summary(name, target["output"], _format_patch_recipe(target, general))
-    for target, patch_names in left_out:
-        log_warn(f"{target} was built without patches that failed: {patch_names}")
-        annotate_warning(f"{target} was built without patches that failed", patch_names)
+    for label, patch_names in left_out:
+        log_warn(f"{label} was built without patches that failed: {patch_names}")
+        annotate_warning(f"{label} was built without patches that failed", patch_names)
     if not dry_run:
         log_success(f"Added build results to {BUILD_TARGETS_PATH.name}")
     return build_targets
@@ -541,10 +568,9 @@ def _format_apk_name(name: str, version: str, arch: str, patches_source: str) ->
 
 def _format_patch_recipe(target: Target, general: GeneralConfig) -> str:
     """Format patch recipe string for PATCH SUMMARY, omitting CLI if using default CLI."""
-    output = target["output"][0]
-    patches = f"{target['patches_source']} {output['patches_tag']}"
+    patches = f"{target['patches_source']} {target['patches_tag']}"
     is_default_cli = (target["cli_source"], target.get("cli_version", "latest")) == (general.default_cli_source, general.default_cli_version)
-    return patches if is_default_cli else f"{target['cli_source']} {output['cli_tag']} + {patches}"
+    return patches if is_default_cli else f"{target['cli_source']} {target['cli_tag']} + {patches}"
 
 
 def _print_app_summary(name: str, outputs: List[Output], recipe: str = "") -> None:
@@ -625,9 +651,6 @@ def main() -> int:
         if not any(app.name in downloads.get("apks", {}) for app in enabled_apps):
             log_error("Nothing is downloaded yet. Run with --download-only first, or without flags")
             return 1
-        for target in downloads["apks"].values():
-            if not target["output"]:
-                target["output"] = [{"version": "unknown", "arch": arch, "status": failed("its download did not finish, run the download again")} for arch in target["arch"]]
         if config_path.stat().st_mtime > DOWNLOAD_TARGETS_PATH.stat().st_mtime:
             log_warn(f"{config_path.name} changed since the download. Run the download again if you changed versions, architectures or sources")
     else:
