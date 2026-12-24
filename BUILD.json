@@ -18,7 +18,7 @@
         "arch": "universal",
         "cli_tag": "v2.8.0",
         "patches_tag": "v2.7.0",
-        "release": "261224092551",
+        "release": "261225025017",
         "file": "YouTube_v21.35.448_MorpheApp.apk"
       }
     ]
@@ -43,7 +43,7 @@
         "arch": "arm64-v8a",
         "cli_tag": "v2.8.0",
         "patches_tag": "v2.7.0",
-        "release": "261224092551",
+        "release": "261225025017",
         "file": "YouTube-Music_v9.35.54_arm64-v8a_MorpheApp.apk"
       },
       {
@@ -51,7 +51,7 @@
         "arch": "armeabi-v7a",
         "cli_tag": "v2.8.0",
         "patches_tag": "v2.7.0",
-        "release": "261224092551",
+        "release": "261225025017",
         "file": "YouTube-Music_v9.35.54_armeabi-v7a_MorpheApp.apk"
       }
     ]
@@ -70,7 +70,7 @@
         "arch": "universal",
         "cli_tag": "v2.8.0",
         "patches_tag": "v1.54.0",
-        "release": "261221022051",
+        "release": "261225025017",
         "file": "Twitch_v30.7.2_arandomhooman.apk"
       }
     ]
@@ -89,7 +89,7 @@
         "arch": "arm64-v8a+armeabi-v7a",
         "cli_tag": "v2.8.0",
         "patches_tag": "v0.11.0",
-        "release": "261221022051",
+        "release": "261225025017",
         "file": "TikTok_v48.1.3_arm64-v8a-armeabi-v7a_icysymmetra.apk"
       }
     ]
@@ -108,7 +108,7 @@
         "arch": "universal",
         "cli_tag": "v2.8.0",
         "patches_tag": "v1.24.0",
-        "release": "261221022051",
+        "release": "261225025017",
         "file": "1.1.1.1_v6.38.11_rushiranpise.apk"
       }
     ]
@@ -127,7 +127,7 @@
         "arch": "universal",
         "cli_tag": "v2.8.0",
         "patches_tag": "v1.110.0",
-        "release": "261224092551",
+        "release": "261225025017",
         "file": "Proton-VPN_v5.22.38.0_hxreborn.apk"
       }
     ]
