@@ -17,8 +17,8 @@
         "version": "21.35.448",
         "arch": "universal",
         "cli_tag": "v2.8.0",
-        "patches_tag": "v2.7.0",
-        "release": "261225093514",
+        "patches_tag": "v2.8.0",
+        "release": "261226042325",
         "file": "YouTube_v21.35.448_MorpheApp.apk"
       }
     ]
@@ -42,16 +42,16 @@
         "version": "9.35.54",
         "arch": "arm64-v8a",
         "cli_tag": "v2.8.0",
-        "patches_tag": "v2.7.0",
-        "release": "261225093514",
+        "patches_tag": "v2.8.0",
+        "release": "261226042325",
         "file": "YouTube-Music_v9.35.54_arm64-v8a_MorpheApp.apk"
       },
       {
         "version": "9.35.54",
         "arch": "armeabi-v7a",
         "cli_tag": "v2.8.0",
-        "patches_tag": "v2.7.0",
-        "release": "261225093514",
+        "patches_tag": "v2.8.0",
+        "release": "261226042325",
         "file": "YouTube-Music_v9.35.54_armeabi-v7a_MorpheApp.apk"
       }
     ]
@@ -70,7 +70,7 @@
         "arch": "universal",
         "cli_tag": "v2.8.0",
         "patches_tag": "v1.56.1",
-        "release": "261225093514",
+        "release": "261226042325",
         "file": "Twitch_v30.7.2_arandomhooman.apk"
       }
     ]
@@ -89,7 +89,7 @@
         "arch": "arm64-v8a+armeabi-v7a",
         "cli_tag": "v2.8.0",
         "patches_tag": "v0.11.0",
-        "release": "261225093514",
+        "release": "261226042325",
         "file": "TikTok_v48.1.3_arm64-v8a-armeabi-v7a_icysymmetra.apk"
       }
     ]
@@ -108,7 +108,7 @@
         "arch": "universal",
         "cli_tag": "v2.8.0",
         "patches_tag": "v1.24.0",
-        "release": "261225093514",
+        "release": "261226042325",
         "file": "1.1.1.1_v6.38.11_rushiranpise.apk"
       }
     ]
@@ -127,7 +127,7 @@
         "arch": "universal",
         "cli_tag": "v2.8.0",
         "patches_tag": "v1.111.0",
-        "release": "261225093514",
+        "release": "261226042325",
         "file": "Proton-VPN_v5.22.38.0_hxreborn.apk"
       }
     ]
@@ -146,7 +146,7 @@
         "arch": "arm64-v8a+x86_64",
         "cli_tag": "v2.8.0",
         "patches_tag": "v1.25.0",
-        "release": "261225093514",
+        "release": "261226042325",
         "file": "Adobe-Lightroom_v12.0.11_arm64-v8a-x86_64_mich111discord.apk"
       }
     ]
@@ -165,7 +165,7 @@
         "arch": "arm64-v8a",
         "cli_tag": "v2.8.0",
         "patches_tag": "v1.25.0",
-        "release": "261225093514",
+        "release": "261226042325",
         "file": "Adobe-Photoshop_v1.7.0.2322_arm64-v8a_mich111discord.apk"
       }
     ]
