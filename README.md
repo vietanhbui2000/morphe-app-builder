@@ -12,7 +12,7 @@ Built with a modular Python 3 engine, resilient multi-source downloaders (with t
 - Builds standalone, signed non-root APKs, one per architecture or universal.
 - Checks every stock APK (package, version and architecture) and never releases an APK without applied patches.
 - Resolves compatible stock APK versions automatically from patch bundles.
-- Fallback downloader chain: APKMirror (with invisible-playwright Cloudflare solver), APKPure, Internet Archive, and Direct URLs.
+- Fallback downloader chain: APKMirror (with invisible-playwright fallback), APKPure, Internet Archive, and Direct URLs.
 - Automated weekly CI/CD builds with GitHub Releases publishing and changelog tracking.
 - Fully declarative configuration in `config.toml` with inline patch options.
 
@@ -59,7 +59,7 @@ PW_PIN="$("$PY" -c "from invisible_core.seal import active_seal; s=active_seal()
 "$PY" -m invisible_playwright fetch
 "$PY" core/invpw_server.py
 ```
-Open a second terminal for the build. `ia_url` and `direct_url` sources work without the solver.
+Open a second terminal for the build. `ia_url` and `direct_url` sources work without the invisible-playwright server.
 
 Optional environment variables:
 
@@ -225,7 +225,7 @@ morphe-app-builder/
 
 - **[Morphe](https://github.com/MorpheApp)**: For the Morphe CLI, patch framework, and ecosystem.
 - **[j-hc/revanced-magisk-module](https://github.com/j-hc/revanced-magisk-module)** by [j-hc](https://github.com/j-hc): Original concepts for automated APK downloading and CI automation.
-- **[Revanced-And-Revanced-Extended-Non-Root](https://github.com/FiorenMas/Revanced-And-Revanced-Extended-Non-Root)** by [FiorenMas](https://github.com/FiorenMas): For the invisible-playwright Cloudflare solver approach.
+- **[Revanced-And-Revanced-Extended-Non-Root](https://github.com/FiorenMas/Revanced-And-Revanced-Extended-Non-Root)** by [FiorenMas](https://github.com/FiorenMas): For the invisible-playwright Cloudflare bypass approach.
 - **[invisible-playwright](https://github.com/oss-invisible/playwright)**: Patched Firefox used to solve Cloudflare challenges.
 - **[usque](https://github.com/Diniboy1123/usque)** by [Diniboy1123](https://github.com/Diniboy1123): Cloudflare WARP SOCKS5 proxy used in CI.
 - **[REAndroid/APKEditor](https://github.com/REAndroid/APKEditor)**: For the split APK merging utility.

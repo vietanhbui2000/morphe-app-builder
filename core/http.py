@@ -119,6 +119,8 @@ class HttpClient:
             return None
 
         status = int(data.get("status") or 0)
+        if status == 404:
+            return ""
         if status >= 400:
             title = data.get("title") or ""
             suffix = f" ({title})" if title else ""
@@ -166,7 +168,7 @@ class HttpClient:
                 if resp.status_code == 200:
                     return resp.text
                 if resp.status_code == 404:
-                    # A browser would not find it either, so skip the Cloudflare solver. Normal while guessing release URLs.
+                    # A browser would not find it either, so skip invisible-playwright. Normal while guessing release URLs.
                     return ""
         except Exception as e:
             log_warn(f"Could not reach {url}: {e}", indent=2)
@@ -178,7 +180,7 @@ class HttpClient:
         if self._check_invpw():
             log_info("Solving Cloudflare challenge with invisible-playwright...", indent=2)
             html = self._solve_with_invpw(url)
-            if html:
+            if html is not None:
                 return html
 
         log_warn(f"Could not load {url}", indent=2)
@@ -189,7 +191,7 @@ class HttpClient:
         if not self._check_invpw():
             return False
         log_info("Renewing Cloudflare session with invisible-playwright...", indent=2)
-        return self._solve_with_invpw(url) is not None
+        return bool(self._solve_with_invpw(url))
 
     def download_file(self, url: str, output_path: Path, headers: Optional[dict] = None, referer: Optional[str] = None) -> bool:
         """

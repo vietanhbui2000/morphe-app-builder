@@ -118,7 +118,7 @@ jobs:
             python build.py --download-only
           fi
 
-      - name: Stop Cloudflare Solver
+      - name: Stop invisible-playwright & usque WARP Proxy
         if: always()
         run: |
           pkill -f core/invpw_server.py || true

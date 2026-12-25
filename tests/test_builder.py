@@ -311,7 +311,7 @@ class Config(unittest.TestCase):
         self.assertIn("did you mean 'excluded_patches'", warn.call_args.args[0])
 
 
-class CloudflareSolver(unittest.TestCase):
+class InvisiblePlaywrightFallback(unittest.TestCase):
     def make_client(self) -> http.HttpClient:
         client = http.HttpClient()
         client.invpw_python = sys.executable
@@ -359,7 +359,7 @@ class CloudflareSolver(unittest.TestCase):
         run.assert_not_called()
         self.assertIn("not running", warn.call_args.args[0])
 
-    def test_missing_server_skips_solver_log(self):
+    def test_missing_server_skips_solving_log(self):
         client = self.make_client()
         client._invpw_available = None
         challenge = mock.Mock(status_code=403, text="Just a moment...")
@@ -388,6 +388,18 @@ class CloudflareSolver(unittest.TestCase):
                 mock.patch("core.http.subprocess.run", return_value=completed), \
                 mock.patch("core.http.log_warn"):
             self.assertIsNone(client.get_html("https://www.example.com/page"))
+
+    def test_render_404_is_treated_as_missing(self):
+        client = self.make_client()
+        challenge = mock.Mock(status_code=403, text="Just a moment...")
+        rendered = {"html": "Page Not Found", "status": 404, "title": "Page Not Found - APKMirror", "cookies": [], "user_agent": ""}
+        completed = subprocess.CompletedProcess([], 0, stdout=json.dumps(rendered), stderr="")
+        with mock.patch.object(client.session, "get", return_value=challenge), \
+                mock.patch("core.http.subprocess.run", return_value=completed), \
+                mock.patch("core.http.log_warn") as warn:
+            self.assertEqual(client.get_html("https://www.example.com/missing"), "")
+            self.assertFalse(client._refresh_session("https://www.example.com/missing"))
+        warn.assert_not_called()
 
     def test_helper_scripts_do_not_shadow_stdlib_http(self):
         root = Path(__file__).resolve().parent.parent
