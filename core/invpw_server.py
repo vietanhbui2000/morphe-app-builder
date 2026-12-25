@@ -7,7 +7,12 @@ through this server with core/invpw_render.py.
 
 import os
 import signal
+import sys
 import time
+
+# Running this file directly puts core/ on sys.path, where core/http.py shadows the stdlib http package.
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.path = [entry for entry in sys.path if os.path.abspath(entry or os.getcwd()) != _SCRIPT_DIR]
 
 from invisible_playwright import launch_server
 

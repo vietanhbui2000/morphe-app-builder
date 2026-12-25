@@ -2,10 +2,15 @@
 """Render one URL through the invisible-playwright WebSocket server and print the result as JSON."""
 
 import json
+import os
 import random
 import sys
 import time
 from urllib.parse import urlsplit
+
+# Running this file directly puts core/ on sys.path, where core/http.py shadows the stdlib http package.
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.path = [entry for entry in sys.path if os.path.abspath(entry or os.getcwd()) != _SCRIPT_DIR]
 
 from playwright.sync_api import sync_playwright
 

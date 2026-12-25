@@ -1,6 +1,7 @@
 """Tests for the parts that read other people's output: Morphe CLI, its report, APKMirror pages and config.toml."""
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -387,6 +388,35 @@ class CloudflareSolver(unittest.TestCase):
                 mock.patch("core.http.subprocess.run", return_value=completed), \
                 mock.patch("core.http.log_warn"):
             self.assertIsNone(client.get_html("https://www.example.com/page"))
+
+    def test_helper_scripts_do_not_shadow_stdlib_http(self):
+        root = Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            (tmp_path / "invisible_playwright.py").write_text(
+                "import http.client\n"
+                "def launch_server(**kwargs):\n"
+                "    raise SystemExit(0)\n"
+            )
+            fake_playwright = tmp_path / "playwright"
+            fake_playwright.mkdir()
+            (fake_playwright / "__init__.py").write_text("")
+            (fake_playwright / "sync_api.py").write_text(
+                "import http.client\n"
+                "def sync_playwright():\n"
+                "    raise SystemExit(0)\n"
+            )
+            env = {**os.environ, "PYTHONPATH": str(tmp_path)}
+            server = subprocess.run(
+                [sys.executable, str(root / "core" / "invpw_server.py")],
+                env=env, capture_output=True, text=True,
+            )
+            render = subprocess.run(
+                [sys.executable, str(root / "core" / "invpw_render.py")],
+                env=env, capture_output=True, text=True,
+            )
+        self.assertEqual((server.returncode, server.stderr), (0, ""))
+        self.assertEqual((render.returncode, render.stderr), (2, ""))
 
 
 class JavaEnvironment(unittest.TestCase):
