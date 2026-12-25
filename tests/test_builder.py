@@ -74,6 +74,12 @@ class PatchReport(unittest.TestCase):
         self.assertIsNone(outcome.error_message)
         self.assertEqual(outcome.failed_patches, ["B"])
 
+    def test_failed_microg_patch_fails_the_app(self):
+        for name in ("MicroG support", "GmsCore support"):
+            with self.subTest(name):
+                outcome = self.read(failedPatches=[{"name": "B", "error": "boom"}, {"name": name, "error": "boom"}])
+                self.assertEqual(outcome.error_message, f"required patch '{name}' failed")
+
     def test_unpatched_or_wrong_apk_is_an_error(self):
         self.assertIn("no patch was applied", self.read(appliedPatches=[]).error_message)
         self.assertIn("com.example.app 1.3", self.read(packageVersion="1.3").error_message)

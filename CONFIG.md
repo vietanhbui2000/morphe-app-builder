@@ -100,7 +100,7 @@ The builder attempts downloaders in priority order based on which URLs are provi
 | `excluded_patches` | `list[string]` | `[]` | List of default patches to explicitly disable. |
 | `patcher_args` | `string` | `""` | Arbitrary additional flags passed directly to Morphe CLI. |
 
-A patch that fails to apply is left out and listed in the build summary. The app fails if no patch was applied, or if the stock APK turns out to be another app or version.
+A patch that fails to apply is left out and listed in the build summary. The app fails if no patch was applied, if its MicroG patch (`MicroG support` or `GmsCore support`) failed, or if the stock APK turns out to be another app or version.
 
 ---
 
@@ -154,7 +154,7 @@ patches_version = "latest"
 exclusive_patches = false
 included_patches = [
   "Add to queue",
-  "GmsCore support",
+  "MicroG support",
   "Hide ads",
   "Return YouTube Dislike",
   "SponsorBlock"

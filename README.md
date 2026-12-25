@@ -160,7 +160,7 @@ included_patches = [
   "Hide ads",
   "SponsorBlock",
   "Return YouTube Dislike",
-  "GmsCore support"
+  "MicroG support"
 ]
 excluded_patches = [
   "Custom branding"

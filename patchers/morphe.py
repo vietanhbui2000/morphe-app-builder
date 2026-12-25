@@ -43,6 +43,9 @@ def _parse_version_counts(output: str, app_id: str) -> Optional[dict[str, int]]:
             counts[match.group(1)] = int(match.group(2))
     return counts
 
+# The patch that lets Google apps sign in without root, under its current name and the one before Morphe patches 2.8.0
+MICROG_PATCH_RE = re.compile(r"^(?:MicroG|GmsCore) support\b", re.IGNORECASE)
+
 class MorphePatcher(BasePatcher):
     @property
     def name(self) -> str:
@@ -120,6 +123,7 @@ class MorphePatcher(BasePatcher):
         """
         Turn Morphe CLI's --result-file report into an outcome. With --force and --continue-on-error the CLI also exits
         with 0 when no patch was applied or when the stock APK is another app or version, so those are checked here.
+        A failed MicroG patch is an error too: the app cannot sign in without it, so the last good build is worth keeping.
         """
         outcome = PatchOutcome(
             applied_patches=report.get("appliedPatches", []),
@@ -132,6 +136,8 @@ class MorphePatcher(BasePatcher):
             outcome.error_message = "no patch was applied"
             if outcome.failed_patches:
                 outcome.error_message += f", {len(outcome.failed_patches)} failed"
+        elif microg_patch := next((name for name in outcome.failed_patches if MICROG_PATCH_RE.match(name)), None):
+            outcome.error_message = f"required patch '{microg_patch}' failed"
         return outcome
 
     def patch(
