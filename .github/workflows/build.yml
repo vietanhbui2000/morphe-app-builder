@@ -50,18 +50,63 @@ jobs:
       - name: Install Dependencies
         run: pip install -r requirements.txt
 
-      - name: Start FlareSolverr Service
+      - name: Start usque WARP Proxy
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ""
         run: |
-          docker run -d --name flaresolverr -p 8191:8191 ghcr.io/flaresolverr/flaresolverr:latest
-          echo "Waiting for FlareSolverr to become ready..."
-          for i in $(seq 1 30); do
-            if curl -s http://localhost:8191/ > /dev/null 2>&1; then
-              echo "FlareSolverr is ready"
+          wget -q -O usque.zip https://github.com/Diniboy1123/usque/releases/download/v4.2.0/usque_4.2.0_linux_amd64.zip
+          echo "ad99583cadd06777c67b20a8a10caa09073da809553f041a17433ae67e05a4ad  usque.zip" | sha256sum -c -
+          unzip -qo usque.zip -d usque
+          chmod +x usque/usque
+          sudo mv usque/usque /usr/local/bin/usque
+          rm -rf usque usque.zip
+          usque register --accept-tos
+          nohup usque socks -b 127.0.0.1 -p 9099 > /tmp/usque-socks.log 2>&1 &
+          for i in $(seq 1 15); do
+            if curl -x socks5://127.0.0.1:9099 -s -o /dev/null https://www.google.com; then
+              echo "usque SOCKS5 proxy is ready"
               exit 0
             fi
             sleep 2
           done
-          echo "::warning title=FlareSolverr did not start::Downloads that need to pass Cloudflare may fail"
+          echo "usque SOCKS5 proxy did not start"
+          cat /tmp/usque-socks.log || true
+          exit 1
+
+      - name: Start invisible-playwright
+        env:
+          GITHUB_TOKEN: ""
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libgtk-3-0t64 libasound2t64 || sudo apt-get install -y -qq xvfb libgtk-3-0 libasound2
+          python3 -m venv /tmp/invpw-venv
+          PY=/tmp/invpw-venv/bin/python
+          "$PY" -m pip install --quiet "invisible-playwright[remote]"
+          PW_PIN="$("$PY" -c "from invisible_core.seal import active_seal; s=active_seal(); print(s.playwright_max or s.playwright_min or '')" 2>/dev/null)"
+          if [ -n "$PW_PIN" ]; then
+            "$PY" -m pip install --quiet "playwright==$PW_PIN"
+          else
+            "$PY" -m pip install --quiet playwright
+          fi
+          echo "playwright client pinned to ${PW_PIN:-latest}"
+          "$PY" -m invisible_playwright fetch > /tmp/invpw-engine-path.txt
+          echo "invisible-playwright engine: $(tail -n1 /tmp/invpw-engine-path.txt)"
+          proxy=""
+          if timeout 2 bash -c 'echo > /dev/tcp/127.0.0.1/9099' 2>/dev/null; then
+            proxy="socks5://127.0.0.1:9099"
+          fi
+          nohup env MALLOC_ARENA_MAX=2 INVPW_PROXY="$proxy" "$PY" core/invpw_server.py > /tmp/invpw-server.log 2>&1 &
+          for i in $(seq 1 60); do
+            if grep -q '^ws://' /tmp/invpw-server.log 2>/dev/null; then
+              echo "invisible-playwright is ready at $(grep -m1 '^ws://' /tmp/invpw-server.log)"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "invisible-playwright did not start"
+          cat /tmp/invpw-server.log || true
+          exit 1
 
       - name: Download Prebuilts & Stock APKs
         env:
@@ -73,11 +118,11 @@ jobs:
             python build.py --download-only
           fi
 
-      - name: Stop FlareSolverr Service
+      - name: Stop Cloudflare Solver
         if: always()
         run: |
-          docker stop flaresolverr || true
-          docker rm flaresolverr || true
+          pkill -f core/invpw_server.py || true
+          pkill -f "usque socks" || true
 
       - name: Generate Release Tag
         id: tag_gen

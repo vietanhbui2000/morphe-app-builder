@@ -310,6 +310,85 @@ class Config(unittest.TestCase):
         self.assertIn("did you mean 'excluded_patches'", warn.call_args.args[0])
 
 
+class CloudflareSolver(unittest.TestCase):
+    def make_client(self) -> http.HttpClient:
+        client = http.HttpClient()
+        client.invpw_python = sys.executable
+        client._invpw_available = True
+        return client
+
+    def test_verify_page_is_solved_by_invisible_playwright(self):
+        client = self.make_client()
+        client.session.cookies.set("session_id", "abc", domain="example.com", path="/")
+        client.session.cookies.set("cf_clearance", "old", domain="example.com", path="/")
+        challenge = mock.Mock(status_code=200, text="<title>Verify you are human</title>")
+        rendered = {
+            "html": "<html>loaded</html>",
+            "cookies": [{"name": "cf_clearance", "value": "token", "domain": ".example.com", "path": "/"}],
+            "user_agent": "Mozilla/5.0 rendered",
+            "status": 200,
+            "title": "Example",
+        }
+        completed = subprocess.CompletedProcess([], 0, stdout=json.dumps(rendered), stderr="")
+        with mock.patch.object(client.session, "get", return_value=challenge), \
+                mock.patch("core.http.subprocess.run", return_value=completed) as run, \
+                mock.patch.dict("os.environ", {"GITHUB_TOKEN": "secret"}):
+            html = client.get_html("https://www.example.com/page")
+        self.assertEqual(html, "<html>loaded</html>")
+        self.assertEqual(client.user_agent, "Mozilla/5.0 rendered")
+        cookies = {cookie.name: (cookie.value, cookie.domain) for cookie in client.session.cookies}
+        self.assertEqual(cookies["cf_clearance"], ("token", ".example.com"))
+        self.assertEqual(run.call_args.args[0], [sys.executable, str(http.INVPW_RENDER), client.invpw_ws, "https://www.example.com/page"])
+        self.assertEqual(run.call_args.kwargs["input"], "session_id=abc; cf_clearance=old")
+        self.assertNotIn("GITHUB_TOKEN", run.call_args.kwargs["env"])
+
+    def test_duplicate_cookies_serialize_once(self):
+        client = http.HttpClient()
+        client.session.cookies.set("cf_clearance", "old", domain="example.com", path="/")
+        client.session.cookies.set("cf_clearance", "new", domain=".example.com", path="/")
+        self.assertEqual(client._cookie_header("https://www.example.com/page"), "cf_clearance=new")
+
+    def test_missing_server_fails_before_spawning_helper(self):
+        client = self.make_client()
+        client._invpw_available = None
+        with mock.patch("core.http.socket.create_connection", side_effect=OSError("refused")), \
+                mock.patch("core.http.subprocess.run") as run, \
+                mock.patch("core.http.log_warn") as warn:
+            self.assertIsNone(client._solve_with_invpw("https://www.example.com/page"))
+        run.assert_not_called()
+        self.assertIn("not running", warn.call_args.args[0])
+
+    def test_missing_server_skips_solver_log(self):
+        client = self.make_client()
+        client._invpw_available = None
+        challenge = mock.Mock(status_code=403, text="Just a moment...")
+        with mock.patch.object(client.session, "get", return_value=challenge), \
+                mock.patch("core.http.socket.create_connection", side_effect=OSError("refused")), \
+                mock.patch("core.http.log_info") as info, \
+                mock.patch("core.http.log_warn"):
+            self.assertIsNone(client.get_html("https://www.example.com/page"))
+        info.assert_not_called()
+
+    def test_missing_server_skips_renewal_log(self):
+        client = self.make_client()
+        client._invpw_available = None
+        with mock.patch("core.http.socket.create_connection", side_effect=OSError("refused")), \
+                mock.patch("core.http.log_info") as info, \
+                mock.patch("core.http.log_warn"):
+            self.assertFalse(client._refresh_session("https://www.example.com/page"))
+        info.assert_not_called()
+
+    def test_failed_render_does_not_return_challenge_html(self):
+        client = self.make_client()
+        challenge = mock.Mock(status_code=403, text="Just a moment...")
+        rendered = {"html": "Just a moment...", "status": 403, "title": "Just a moment...", "cookies": [], "user_agent": ""}
+        completed = subprocess.CompletedProcess([], 0, stdout=json.dumps(rendered), stderr="")
+        with mock.patch.object(client.session, "get", return_value=challenge), \
+                mock.patch("core.http.subprocess.run", return_value=completed), \
+                mock.patch("core.http.log_warn"):
+            self.assertIsNone(client.get_html("https://www.example.com/page"))
+
+
 class JavaEnvironment(unittest.TestCase):
     def test_patch_code_does_not_see_the_github_token(self):
         with mock.patch.dict("os.environ", {"GITHUB_TOKEN": "secret", "PATH": "/bin"}):

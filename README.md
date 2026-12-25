@@ -12,7 +12,7 @@ Built with a modular Python 3 engine, resilient multi-source downloaders (with t
 - Builds standalone, signed non-root APKs, one per architecture or universal.
 - Checks every stock APK (package, version and architecture) and never releases an APK without applied patches.
 - Resolves compatible stock APK versions automatically from patch bundles.
-- Fallback downloader chain: APKMirror (with FlareSolverr), APKPure, Internet Archive, and Direct URLs.
+- Fallback downloader chain: APKMirror (with invisible-playwright Cloudflare solver), APKPure, Internet Archive, and Direct URLs.
 - Automated weekly CI/CD builds with GitHub Releases publishing and changelog tracking.
 - Fully declarative configuration in `config.toml` with inline patch options.
 
@@ -48,18 +48,27 @@ With [uv](https://docs.astral.sh/uv/) there is nothing to install first. Use thi
 uv run --with-requirements requirements.txt build.py
 ```
 
-APKMirror and APKPure sit behind Cloudflare, which may block direct downloads. If it does, start FlareSolverr (needs Docker) and run the build again. `ia_url` and `direct_url` sources work without it.
+APKMirror and APKPure sit behind Cloudflare. When a page is challenged, the builder renders it through [invisible-playwright](https://github.com/oss-invisible/playwright), a patched Firefox that clicks through the "Verify you are human" check. It supports Linux x86_64 and Windows x86_64, not macOS; CI starts it automatically. On Linux x86_64, set it up once and keep the server running while you build:
 ```bash
-docker run -d --name flaresolverr -p 8191:8191 ghcr.io/flaresolverr/flaresolverr:latest
+sudo apt-get install -y xvfb libgtk-3-0t64 libasound2t64 || sudo apt-get install -y xvfb libgtk-3-0 libasound2
+uv venv /tmp/invpw-venv
+PY=/tmp/invpw-venv/bin/python
+uv pip install --python "$PY" "invisible-playwright[remote]"
+PW_PIN="$("$PY" -c "from invisible_core.seal import active_seal; s=active_seal(); print(s.playwright_max or s.playwright_min or '')" 2>/dev/null)"
+[ -n "$PW_PIN" ] && uv pip install --python "$PY" "playwright==$PW_PIN" || uv pip install --python "$PY" playwright
+"$PY" -m invisible_playwright fetch
+"$PY" core/invpw_server.py
 ```
+Open a second terminal for the build. `ia_url` and `direct_url` sources work without the solver.
 
 Optional environment variables:
 
 | Variable | Use |
 | :--- | :--- |
 | `GITHUB_TOKEN` or `GH_TOKEN` | Raises the GitHub API limit from 60 to 5000 requests per hour, e.g. `GH_TOKEN=$(gh auth token) python build.py`. |
-| `FLARESOLVERR_URL` | FlareSolverr address. Default: `http://localhost:8191/v1`. |
-| `CFB_URL` | CloudflareBypass address, such as `http://localhost:8000/html`, used when FlareSolverr fails. Off by default. |
+| `INVPW_WS` | invisible-playwright WebSocket endpoint. Default: `ws://127.0.0.1:9229/invisible`. |
+| `INVPW_PYTHON` | Python with Playwright installed for the render helper. Default: `/tmp/invpw-venv/bin/python` when it exists, else the build Python. |
+| `INVPW_PROXY` | Optional proxy for `core/invpw_server.py`, such as `socks5://127.0.0.1:9099` for Cloudflare WARP. |
 | `NO_COLOR` | Turns colors off. They are already off when the output goes to a file. |
 
 Everything goes into `build/`, which is safe to delete:
@@ -184,7 +193,9 @@ morphe-app-builder/
 │   ├── config.py               # TOML parser with dotted table flattening
 │   ├── apk.py                  # Split APK merging, stock APK checks & apksigner
 │   ├── github.py               # GitHub API client (releases, .mpp/jar downloads)
-│   ├── http.py                 # HTTP client with FlareSolverr/CFB fallback
+│   ├── http.py                 # HTTP client with invisible-playwright fallback
+│   ├── invpw_render.py         # Renders a challenged page through invisible-playwright
+│   ├── invpw_server.py         # Runs the invisible-playwright browser server
 │   ├── java.py                 # Java lookup and clean environment for Java subprocesses
 │   ├── logger.py               # Structured console & GitHub Actions group logger
 │   ├── models.py               # Data structures (GeneralConfig, AppConfig, PatchOutcome)
@@ -214,7 +225,9 @@ morphe-app-builder/
 
 - **[Morphe](https://github.com/MorpheApp)**: For the Morphe CLI, patch framework, and ecosystem.
 - **[j-hc/revanced-magisk-module](https://github.com/j-hc/revanced-magisk-module)** by [j-hc](https://github.com/j-hc): Original concepts for automated APK downloading and CI automation.
-- **[Revanced-And-Revanced-Extended-Non-Root](https://github.com/FiorenMas/Revanced-And-Revanced-Extended-Non-Root)** by [FiorenMas](https://github.com/FiorenMas): For FlareSolverr scraping concepts.
+- **[Revanced-And-Revanced-Extended-Non-Root](https://github.com/FiorenMas/Revanced-And-Revanced-Extended-Non-Root)** by [FiorenMas](https://github.com/FiorenMas): For the invisible-playwright Cloudflare solver approach.
+- **[invisible-playwright](https://github.com/oss-invisible/playwright)**: Patched Firefox used to solve Cloudflare challenges.
+- **[usque](https://github.com/Diniboy1123/usque)** by [Diniboy1123](https://github.com/Diniboy1123): Cloudflare WARP SOCKS5 proxy used in CI.
 - **[REAndroid/APKEditor](https://github.com/REAndroid/APKEditor)**: For the split APK merging utility.
 - **Patch Developers**: For maintaining the patches across various applications.
 
